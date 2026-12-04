@@ -222,6 +222,7 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 - [x] Éviter de charger le fichier entier en mémoire lors de l'envoi (envoi natif depuis le fichier).
 - [ ] Mettre en cache les listes de dossiers et limiter les rechargements complets.
 - [ ] Ajouter un linter et un formateur (ESLint, Prettier) et les faire tourner en intégration continue.
+- [ ] Passer au SDK 58 d'Expo (sorti) : **décision réservée au propriétaire du dépôt, Sisiphus-o0**. D'ici là, le projet reste sur le SDK 57, que cible `AGENTS.md`.
 
 ### Publication
 
