@@ -148,6 +148,7 @@ src/
     ├── BrowserScreen.tsx    Explorateur de fichiers et actions
     └── FolderPickerModal.tsx  Choix du dossier de destination
 modules/transfer-notification/  Module Expo local (Android) : service de premier plan et notification
+docs/logo/                   Logo : sources SVG des trois pistes et export des icônes
 test/
 ├── agoo.test.ts             Tests du client API (faux serveur, faux transferts)
 ├── transferQueue.test.ts    Tests de la file d'envois (faux client, faux stockage)
@@ -228,7 +229,8 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 
 - [x] Tests automatisés du client API, de la file d'envois et des règles de verrouillage (`npm test`).
 - [ ] Tests automatisés du stockage et des écrans.
-- [ ] Icônes, écran de démarrage et identifiants d'application définitifs.
+- [x] Icônes de l'app : piste B « Le casier » ; les pistes A et C restent disponibles (voir [docs/logo](docs/logo/README.md)).
+- [ ] Écran de démarrage et identifiants d'application définitifs.
 - [ ] Builds de production via EAS, politique de confidentialité, fiches App Store / Play Store.
 
 ## Limites connues
