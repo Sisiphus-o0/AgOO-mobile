@@ -34,7 +34,7 @@ function tileColors(state: FileState, c: Palette): { fg: string; bg: string } {
     case 'folder':
       return { fg: c.petrol, bg: c.petrolTint };
     case 'archived':
-      return { fg: c.tape, bg: c.tapeTint };
+      return { fg: c.archived, bg: c.archivedTint };
     case 'recalling':
       return { fg: c.amber, bg: c.amberTint };
     default:
@@ -62,8 +62,8 @@ export function StatePill({ state }: { state: FileState }) {
   if (state !== 'archived' && state !== 'recalling') return null;
   const archived = state === 'archived';
   return (
-    <View style={[styles.pill, { backgroundColor: archived ? colors.tapeTint : colors.amberTint }]}>
-      <Text style={[styles.pillText, { color: archived ? colors.tape : colors.amber }]}>
+    <View style={[styles.pill, { backgroundColor: archived ? colors.archivedTint : colors.amberTint }]}>
+      <Text style={[styles.pillText, { color: archived ? colors.archived : colors.amber }]}>
         {archived ? 'Archivé' : 'Rappel en cours'}
       </Text>
     </View>

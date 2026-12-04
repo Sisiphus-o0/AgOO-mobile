@@ -485,7 +485,7 @@ export class AgooClient implements AgooApi {
     });
   }
 
-  // Demande le rappel depuis l'archive (bande) vers le stockage temp.
+  // Demande le rappel depuis l'archive (SSD hors ligne) vers le stockage temp.
   async requestUnarchive(path: string): Promise<void> {
     this.ensureAuth();
     const qs = `action=copy&override=true&rename=false&destination=/${encodePath(path)}`;

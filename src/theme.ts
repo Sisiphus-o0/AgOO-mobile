@@ -4,7 +4,7 @@
 // Principe : l'interface reste sobre (texte sur fond uni, une seule
 // couleur d'action) et réserve la couleur forte à ce qui distingue agOO :
 // l'état des fichiers. Un fichier en ligne est neutre ; un fichier archivé
-// sur bande est « froid » (indigo) ; un fichier dont le rappel est en cours
+// sur SSD hors ligne est « froid » (indigo) ; un fichier dont le rappel est en cours
 // se « réchauffe » (ambre).
 //
 // Apparence au choix : claire, sombre, ou celle du téléphone (« Système »,
@@ -33,8 +33,8 @@ export type Palette = {
   petrolDisabled: string; // bouton principal inactif
   onPetrol: string; // texte sur fond petrol
   onPetrolDisabled: string;
-  tape: string; // archivé (sur bande)
-  tapeTint: string;
+  archived: string; // archivé (SSD hors ligne)
+  archivedTint: string;
   amber: string; // rappel en cours, mode démo
   amberTint: string;
   danger: string;
@@ -61,8 +61,8 @@ const light: Palette = {
   petrolDisabled: '#8FA9AD',
   onPetrol: '#FFFFFF',
   onPetrolDisabled: '#FFFFFF',
-  tape: '#4A5A8A',
-  tapeTint: '#E5E9F4',
+  archived: '#4A5A8A',
+  archivedTint: '#E5E9F4',
   amber: '#9A5A08',
   amberTint: '#FBEEDB',
   danger: '#B3261E',
@@ -92,8 +92,8 @@ const dark: Palette = {
   petrolDisabled: '#2E3440',
   onPetrol: '#0B1D36',
   onPetrolDisabled: '#8C929A',
-  tape: '#C6B3F5',
-  tapeTint: '#2C2540',
+  archived: '#C6B3F5',
+  archivedTint: '#2C2540',
   amber: '#E8B15E',
   amberTint: '#3A2C16',
   danger: '#F28B82',

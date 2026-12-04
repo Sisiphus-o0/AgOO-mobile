@@ -23,13 +23,13 @@ Parcourir ses fichiers, envoyer, télécharger, rappeler depuis l'archive — de
 
 - **Connexion simple** — un seul champ pour le lien personnel reçu (`https://agoo.saitis.net/<identifiant>`), plus identifiant et mot de passe.
 - **Verrouillage par empreinte / visage** — identifiants chiffrés dans le trousseau de l'appareil (SecureStore). Si l'option est activée, l'app se verrouille à l'ouverture, après 1 min en arrière-plan et après 5 min sans activité (voir [Verrouillage](#verrouillage)).
-- **Navigation** dans l'arborescence, tri dossiers d'abord, tirer pour rafraîchir, bouton retour Android pour remonter d'un dossier. L'état de chaque fichier se lit d'un coup d'œil : disponible, **Archivé** (sur bande) ou **Rappel en cours**.
+- **Navigation** dans l'arborescence, tri dossiers d'abord, tirer pour rafraîchir, bouton retour Android pour remonter d'un dossier. L'état de chaque fichier se lit d'un coup d'œil : disponible, **Archivé** (sur SSD, hors ligne) ou **Rappel en cours**.
 - **Menu d'un fichier** en feuille d'actions (bas de l'écran), identique sur iOS et Android.
 - **Apparence claire, sombre ou système** — menu ⋯ › Apparence ; « Système » (par défaut) suit le réglage du téléphone.
 - **Envoi** d'un ou plusieurs fichiers, avec proposition de remplacement si un fichier du même nom existe déjà. Les envois passent par une **file d'attente enregistrée** : ils partent l'un après l'autre, par morceaux, et **reprennent là où ils s'étaient arrêtés** après une coupure réseau ou au prochain lancement de l'app. Avancement affiché en bas de l'écran (voir [Transferts](#transferts)).
 - **Notification Android pendant les transferts** (« Envoi de rapport.pdf », avec l'avancement), pour qu'Android ne coupe pas un long envoi quand l'app passe en arrière-plan.
 - **Téléchargement** puis partage via la feuille de partage native.
-- **Rappel depuis l'archive** des fichiers hors ligne (bande).
+- **Rappel depuis l'archive** des fichiers hors ligne (SSD débranché).
 - **Synchronisation** à la demande (archivage des envois / récupération des rappels).
 - **Suppression** (après confirmation) et **déplacement** de fichiers *(déplacement expérimental, voir [Limites connues](#limites-connues))*.
 - **Réveil automatique** de l'instance serveur lorsqu'elle est en veille (HTTP 502).
@@ -69,7 +69,7 @@ Dans Expo Go, tout fonctionne sauf la notification de transfert Android, qui dem
 
 ## Interface
 
-Une seule couleur d'action (bleu pétrole), du texte sombre sur fond clair, une seule police ([IBM Plex Sans](https://github.com/IBM/plex), trois graisses, chargée avec `expo-font`). La couleur forte est réservée à l'état des fichiers : neutre quand le fichier est disponible, indigo quand il est **archivé** sur bande, ambre pendant le **rappel**.
+Une seule couleur d'action (bleu pétrole), du texte sombre sur fond clair, une seule police ([IBM Plex Sans](https://github.com/IBM/plex), trois graisses, chargée avec `expo-font`). La couleur forte est réservée à l'état des fichiers : neutre quand le fichier est disponible, indigo quand il est **archivé** sur SSD, ambre pendant le **rappel**.
 
 - **Explorateur** : le nom du dossier en grand titre, le dossier parent en bouton retour, la liste des fichiers, et un bouton **Envoyer** toujours au même endroit (bas à droite). Les actions longues (téléchargement, synchronisation) et leur confirmation s'affichent dans un bandeau en bas de l'écran, sans bloquer la navigation. Les envois ont leur propre bandeau (fichier en cours, pourcentage, nombre en attente ou en échec) ; le toucher ouvre la liste des envois. On peut continuer à naviguer et à ajouter des fichiers pendant un envoi.
 - **Menu d'un fichier** et **menu général** (⋯ : synchroniser, se déconnecter) en feuille d'actions. Elles remplacent les menus faits avec `Alert.alert` : sur Android, une alerte n'affiche que 3 boutons et ignorait les suivants (le menu d'un fichier en a 4 : « Annuler » disparaissait et le menu ne pouvait plus être fermé sans choisir une action). La feuille se ferme avec « Annuler », en touchant à côté ou avec le bouton retour.
