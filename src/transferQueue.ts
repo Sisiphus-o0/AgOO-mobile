@@ -293,7 +293,7 @@ export class TransferQueue {
           this.patch(entry.id, { state: 'queued' });
         } else {
           const failure: UploadFailure =
-            e?.status === 409 ? 'conflict' : e?.network ? 'network' : 'error';
+            e?.conflict ? 'conflict' : e?.network ? 'network' : 'error';
           this.patch(entry.id, { state: 'failed', failure, error: errorMessage(e) });
         }
       }

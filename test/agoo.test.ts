@@ -321,6 +321,11 @@ function tusHead(offset: number, length: number): Response {
   });
 }
 
+// Réponse TUS à HEAD avec des en-têtes bruts (vides, par exemple).
+function tusHeadRaw(offset: string, length: string): Response {
+  return new Response(null, { status: 200, headers: { 'Upload-Offset': offset, 'Upload-Length': length } });
+}
+
 describe('envoi par morceaux avec reprise', () => {
   const TUS = `${ROOT}/api/tus/Docs/video.mp4`;
   const STAT = `${ROOT}/api/resources/Docs/video.mp4`;
@@ -480,6 +485,46 @@ describe('envoi par morceaux avec reprise', () => {
     assert.deepEqual(
       transferCalls.map((t) => t.offset),
       [0, 10]
+    );
+  });
+
+  it('reprise : HEAD sans Upload-Offset -> position inconnue, l’envoi est recréé', async () => {
+    for (const head of [new Response(null, { status: 200 }), tusHeadRaw('', '12')]) {
+      const { client, calls, transferCalls } = setup(
+        withLogin((call) => {
+          if (call.method === 'HEAD') return head.clone();
+          if (call.url === STAT) return json({ name: 'video.mp4', path: '/Docs/video.mp4', size: 5, isDir: false });
+          return text('', 201);
+        }),
+        { uploadChunkSize: 10, transfer: { fileSize: async () => 12 } }
+      );
+      await client.login();
+      await client.uploadFile('Docs/video.mp4', 'file:///x', { resume: true });
+      assert.deepEqual(
+        calls.filter((c) => c.method === 'POST' && c.url.startsWith(TUS)).map((c) => c.url),
+        [`${TUS}?override=true`],
+        'recréé avant de renvoyer depuis 0'
+      );
+      assert.deepEqual(
+        transferCalls.map((t) => t.offset),
+        [0, 10]
+      );
+    }
+  });
+
+  it('409 répété pendant l’envoi des morceaux : pas pris pour un conflit de nom', async () => {
+    const { client } = setup(
+      withLogin((call) => (call.method === 'HEAD' ? tusHead(0, 25) : text('', 201))),
+      {
+        uploadChunkSize: 10,
+        uploadRetryDelaysMs: [0, 0],
+        transfer: { fileSize: async () => 25, upload: async () => ({ status: 409 }) },
+      }
+    );
+    await client.login();
+    await assert.rejects(
+      client.uploadFile('Docs/video.mp4', 'file:///x'),
+      (e: any) => e.status === 409 && !isUploadConflictError(e)
     );
   });
 

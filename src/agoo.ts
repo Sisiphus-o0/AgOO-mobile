@@ -142,10 +142,20 @@ export class AgooError extends Error {
   network?: boolean;
   // Annulé à la demande de l'utilisateur.
   cancelled?: boolean;
+  // Envoi refusé à sa création : un fichier du même nom existe déjà. Un
+  // 409 reçu pendant l'envoi des morceaux (position décalée) n'en est pas
+  // un.
+  conflict?: boolean;
 
   constructor(
     message: string,
-    opts: { status?: number; sessionExpired?: boolean; network?: boolean; cancelled?: boolean } = {}
+    opts: {
+      status?: number;
+      sessionExpired?: boolean;
+      network?: boolean;
+      cancelled?: boolean;
+      conflict?: boolean;
+    } = {}
   ) {
     super(message);
     this.name = 'AgooError';
@@ -153,6 +163,7 @@ export class AgooError extends Error {
     this.sessionExpired = opts.sessionExpired;
     this.network = opts.network;
     this.cancelled = opts.cancelled;
+    this.conflict = opts.conflict;
   }
 }
 
@@ -637,7 +648,7 @@ export class AgooClient implements AgooApi {
       if (e instanceof AgooError && e.status === 409 && !override) {
         throw new AgooError(
           'Un fichier existe déjà à cet emplacement distant. Réessaie avec "remplacer".',
-          { status: 409 }
+          { status: 409, conflict: true }
         );
       }
       throw e;
@@ -654,11 +665,12 @@ export class AgooClient implements AgooApi {
   ): Promise<number | 'complete' | null> {
     try {
       const res = await this.request('HEAD', tusPath, { headers: { 'Tus-Resumable': '1.0.0' } });
-      const reached = Number(res.headers.get('Upload-Offset'));
-      const lengthHeader = res.headers.get('Upload-Length');
-      const length = lengthHeader === null ? size : Number(lengthHeader);
+      // En-tête absent ou vide : position inconnue (Number(null) et
+      // Number('') valent 0, ce qui ferait repartir de 0 sans recréer).
+      const reached = headerNumber(res.headers.get('Upload-Offset'));
+      const length = headerNumber(res.headers.get('Upload-Length')) ?? size;
       // Un envoi d'une autre taille à ce chemin n'est pas le nôtre.
-      if (Number.isInteger(reached) && reached >= 0 && reached <= size && length === size) {
+      if (reached !== null && Number.isInteger(reached) && reached >= 0 && reached <= size && length === size) {
         return reached === size ? 'complete' : reached;
       }
     } catch (e) {
@@ -672,9 +684,15 @@ export class AgooClient implements AgooApi {
   }
 }
 
-// Conflit d'envoi (fichier déjà présent à cet emplacement).
+// Valeur numérique d'un en-tête, ou null s'il est absent ou vide.
+function headerNumber(value: string | null): number | null {
+  if (value === null || value.trim() === '') return null;
+  return Number(value);
+}
+
+// Conflit d'envoi : un fichier du même nom existait déjà à la création.
 export function isUploadConflictError(e: unknown): boolean {
-  return e instanceof AgooError && e.status === 409;
+  return e instanceof AgooError && e.conflict === true;
 }
 
 // Code HTTP contenu dans le message d'une erreur de téléchargement

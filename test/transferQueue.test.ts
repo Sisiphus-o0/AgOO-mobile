@@ -243,7 +243,7 @@ describe("file d'envois", () => {
     queue.setClient(server.client, ACCOUNT);
     add(queue, 'a.pdf');
     await tick();
-    await server.fail(new AgooError('existe déjà', { status: 409 }));
+    await server.fail(new AgooError('existe déjà', { status: 409, conflict: true }));
     assert.equal(queue.getSnapshot().entries[0].failure, 'conflict');
 
     // Un retour dans l'app ne relance pas un conflit.
@@ -255,6 +255,16 @@ describe("file d'envois", () => {
     await tick();
     assert.equal(server.calls.length, 2);
     assert.equal(server.calls[1].opts.override, true);
+  });
+
+  it('409 sans conflit de nom (position décalée) : échec ordinaire, pas « remplacer »', async () => {
+    const { queue } = setup();
+    const server = fakeClient();
+    queue.setClient(server.client, ACCOUNT);
+    add(queue, 'a.pdf');
+    await tick();
+    await server.fail(new AgooError('échec HTTP 409', { status: 409 }));
+    assert.equal(queue.getSnapshot().entries[0].failure, 'error');
   });
 
   it('autre erreur : échec gardé dans la liste, avec son message', async () => {

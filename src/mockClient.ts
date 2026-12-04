@@ -188,7 +188,7 @@ export class MockAgooClient implements AgooApi {
     if (existing && !override) {
       throw new AgooError(
         'Un fichier existe déjà à cet emplacement distant. Réessaie avec "remplacer".',
-        { status: 409 }
+        { status: 409, conflict: true }
       );
     }
     opts.onCreated?.();
