@@ -14,20 +14,23 @@ Les pistes A et C restent ici au cas où le propriétaire du dépôt, Sisiphus-o
 sh docs/logo/export.sh a    # ou b, ou c
 ```
 
-Le script remplace les icônes de `assets/` et met à jour la couleur de fond de l'icône Android dans `app.json`. Prérequis : `rsvg-convert` (librsvg), `magick` (ImageMagick 7) et Node.
+Le script remplace les icônes et l'écran de démarrage de `assets/`, et met à jour la couleur de fond de l'icône Android dans `app.json`. Prérequis : `rsvg-convert` (librsvg), `magick` (ImageMagick 7) et Node.
 
 ## Fichiers
 
-Chaque piste a trois sources SVG :
+Chaque piste a cinq sources SVG :
 
-| Source | Icône produite | Rôle |
+| Source | Fichier produit | Rôle |
 | --- | --- | --- |
 | `icon.svg` | `assets/icon.png` | Icône iOS et icône générale : 1024 px, fond plein, sans canal alpha |
 | `android-foreground.svg` | `assets/android-icon-foreground.png` | Avant-plan de l'icône adaptative Android, fond transparent |
 | `android-monochrome.svg` | `assets/android-icon-monochrome.png` | Icône à thème d'Android 13 et plus (seule l'opacité compte) |
+| `splash.svg`, `splash-dark.svg` | `assets/splash-icon.png`, `assets/splash-icon-dark.png` | Écran de démarrage, thèmes clair et sombre : le dessin seul, sur fond transparent |
 
 Le fond de l'icône adaptative est une couleur unie, `android.adaptiveIcon.backgroundColor` dans `app.json` : `#EEF2F1` pour B, `#0F5560` pour A, `#1B2A2F` pour C.
 
 Le dessin tient dans un cadre de 100 × 100. L'avant-plan Android le place au centre du canevas de 108 dp, réduit à 80 %, pour rester dans la zone sûre de 66 dp que tous les masques (cercle, carré arrondi...) laissent visible.
 
-Couleurs : celles de l'app (`src/theme.ts`), pétrole `#0F5560`, brume `#EEF2F1`, encre `#1B2A2F`.
+L'écran de démarrage garde les fonds de l'app quelle que soit la piste (`#EEF2F1` en clair, `#121212` en sombre, plugin `expo-splash-screen` dans `app.json`) : le dessin y est en pétrole, ou dans le bleu du thème sombre.
+
+Couleurs : celles de l'app (`src/theme.ts`), pétrole `#0F5560`, brume `#EEF2F1`, encre `#1B2A2F`, bleu du thème sombre `#8AB4F8`.

@@ -1,6 +1,7 @@
 #!/bin/sh
-# Exporte les icônes de l'app (assets/) depuis une piste du logo, et met à
-# jour la couleur de fond de l'icône adaptative Android dans app.json.
+# Exporte les icônes et l'écran de démarrage de l'app (assets/) depuis une
+# piste du logo, et met à jour la couleur de fond de l'icône adaptative
+# Android dans app.json.
 #
 #   sh docs/logo/export.sh b    # piste B « Le casier » (celle de l'app)
 #   sh docs/logo/export.sh a    # piste A « Le bras »
@@ -22,10 +23,16 @@ assets="$racine/assets"
 
 # iOS : 1024 px, sans canal alpha (exigé par l'App Store).
 rsvg-convert -w 1024 -h 1024 "$src/icon.svg" \
-  | magick png:- -background "$fond" -alpha remove -alpha off "$assets/icon.png"
+  | magick png:- -background "$fond" -alpha remove -alpha off \
+      -define png:exclude-chunks=date,time "$assets/icon.png"
 # Android : avant-plan et version monochrome, sur fond transparent.
 rsvg-convert -w 1024 -h 1024 "$src/android-foreground.svg" -o "$assets/android-icon-foreground.png"
 rsvg-convert -w 1024 -h 1024 "$src/android-monochrome.svg" -o "$assets/android-icon-monochrome.png"
+# Écran de démarrage, thème clair et sombre, sur fond transparent ; les
+# couleurs de fond sont celles de l'app, fixées dans app.json (plugin
+# expo-splash-screen).
+rsvg-convert -w 1024 -h 1024 "$src/splash.svg" -o "$assets/splash-icon.png"
+rsvg-convert -w 1024 -h 1024 "$src/splash-dark.svg" -o "$assets/splash-icon-dark.png"
 
 node -e '
 const fs = require("fs");

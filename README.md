@@ -230,7 +230,8 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 - [x] Tests automatisés du client API, de la file d'envois et des règles de verrouillage (`npm test`).
 - [ ] Tests automatisés du stockage et des écrans.
 - [x] Icônes de l'app : piste B « Le casier » ; les pistes A et C restent disponibles (voir [docs/logo](docs/logo/README.md)).
-- [ ] Écran de démarrage et identifiants d'application définitifs.
+- [x] Écran de démarrage, clair et sombre, avec le logo.
+- [ ] Identifiants d'application définitifs.
 - [ ] Builds de production via EAS, politique de confidentialité, fiches App Store / Play Store.
 
 ## Limites connues
