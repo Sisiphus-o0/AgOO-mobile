@@ -1,0 +1,194 @@
+// Client de démonstration : imite l'API agOO avec des données factices en
+// mémoire, pour voir/tester l'écran de navigation sans serveur réel.
+import { File, Paths } from 'expo-file-system';
+import { AgooApi, AgooError, ResourceItem } from './agoo';
+
+type MockNode = {
+  name: string;
+  isDir: boolean;
+  size: number;
+  isOffline: boolean;
+  unarchiveAsked: boolean;
+  children?: MockNode[];
+};
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function buildDemoTree(): MockNode[] {
+  return [
+    {
+      name: 'Documents',
+      isDir: true,
+      size: 0,
+      isOffline: false,
+      unarchiveAsked: false,
+      children: [
+        { name: 'rapport-mensuel.txt', isDir: false, size: 12_400, isOffline: false, unarchiveAsked: false },
+        { name: 'notes-reunion.txt', isDir: false, size: 3_100, isOffline: false, unarchiveAsked: false },
+      ],
+    },
+    {
+      name: 'Sauvegardes',
+      isDir: true,
+      size: 0,
+      isOffline: false,
+      unarchiveAsked: false,
+      children: [
+        {
+          name: 'sauvegarde-2024.txt',
+          isDir: false,
+          size: 850_000_000,
+          isOffline: true,
+          unarchiveAsked: false,
+        },
+        {
+          name: 'sauvegarde-2025.txt',
+          isDir: false,
+          size: 620_000_000,
+          isOffline: false,
+          unarchiveAsked: false,
+        },
+      ],
+    },
+    { name: 'inventaire.csv', isDir: false, size: 45_000, isOffline: false, unarchiveAsked: false },
+    { name: 'config.json', isDir: false, size: 2_048, isOffline: false, unarchiveAsked: false },
+  ];
+}
+
+export class MockAgooClient implements AgooApi {
+  private root: MockNode[] = buildDemoTree();
+
+  private segments(path: string): string[] {
+    return path.split('/').filter(Boolean);
+  }
+
+  private findChildren(segments: string[]): MockNode[] | null {
+    let level = this.root;
+    for (const seg of segments) {
+      const found = level.find((n) => n.name === seg && n.isDir);
+      if (!found || !found.children) return null;
+      level = found.children;
+    }
+    return level;
+  }
+
+  private toItem(node: MockNode, parentPath: string): ResourceItem {
+    const fullPath = parentPath ? `${parentPath}/${node.name}` : node.name;
+    return {
+      name: node.name,
+      path: `/${fullPath}`,
+      size: node.size,
+      isDir: node.isDir,
+      isOffline: node.isOffline,
+      unarchiveAsked: node.unarchiveAsked,
+    };
+  }
+
+  async listResources(path: string = ''): Promise<ResourceItem[]> {
+    await delay(300);
+    const segments = this.segments(path);
+    const children = this.findChildren(segments);
+    if (!children) throw new AgooError(`Dossier introuvable : /${path}`, { status: 404 });
+    return children.map((n) => this.toItem(n, segments.join('/')));
+  }
+
+  async deleteFile(path: string): Promise<void> {
+    await delay(300);
+    const segments = this.segments(path);
+    const name = segments.pop();
+    const siblings = this.findChildren(segments);
+    if (!siblings || !name) throw new AgooError(`Fichier introuvable : ${path}`, { status: 404 });
+    const idx = siblings.findIndex((n) => n.name === name);
+    if (idx !== -1) siblings.splice(idx, 1);
+  }
+
+  async requestUnarchive(path: string): Promise<void> {
+    const segments = this.segments(path);
+    const name = segments[segments.length - 1];
+    const siblings = this.findChildren(segments.slice(0, -1));
+    const node = siblings?.find((n) => n.name === name);
+    if (!node) throw new AgooError(`Fichier introuvable : ${path}`, { status: 404 });
+    node.unarchiveAsked = true;
+    await delay(1500); // simule le temps de rappel côté serveur
+    node.isOffline = false;
+    node.unarchiveAsked = false;
+  }
+
+  async moveFile(sourcePath: string, destinationFolder: string): Promise<void> {
+    await delay(400);
+    const srcSegments = this.segments(sourcePath);
+    const name = srcSegments.pop();
+    const srcSiblings = this.findChildren(srcSegments);
+    if (!srcSiblings || !name) {
+      throw new AgooError(`Fichier introuvable : ${sourcePath}`, { status: 404 });
+    }
+    const idx = srcSiblings.findIndex((n) => n.name === name);
+    if (idx === -1) throw new AgooError(`Fichier introuvable : ${sourcePath}`, { status: 404 });
+    const node = srcSiblings[idx];
+    if (node.isDir) {
+      throw new AgooError("Déplacer un dossier n'est pas pris en charge en mode démo");
+    }
+
+    const destSegments = this.segments(destinationFolder);
+    const destSiblings = this.findChildren(destSegments);
+    if (!destSiblings) {
+      throw new AgooError(`Dossier de destination introuvable : ${destinationFolder}`, {
+        status: 404,
+      });
+    }
+    if (destSiblings.some((n) => n.name === name)) {
+      throw new AgooError('Un fichier du même nom existe déjà dans le dossier de destination.');
+    }
+
+    srcSiblings.splice(idx, 1);
+    destSiblings.push(node);
+  }
+
+  async synchronize(): Promise<void> {
+    await delay(800); // simule une mise en file d'attente côté serveur
+  }
+
+  async uploadFile(
+    remotePath: string,
+    _localUri: string,
+    size: number,
+    override: boolean = false
+  ): Promise<void> {
+    await delay(500);
+    const segments = this.segments(remotePath);
+    const name = segments.pop();
+    const siblings = this.findChildren(segments);
+    if (!siblings || !name) {
+      throw new AgooError(`Dossier de destination introuvable : ${remotePath}`, { status: 404 });
+    }
+    const existing = siblings.find((n) => n.name === name);
+    if (existing && !override) {
+      throw new AgooError(
+        'Un fichier existe déjà à cet emplacement distant. Réessaie avec "remplacer".'
+      );
+    }
+    if (existing) {
+      existing.size = size;
+    } else {
+      siblings.push({ name, isDir: false, size, isOffline: false, unarchiveAsked: false });
+    }
+  }
+
+  async downloadFile(path: string, fileName: string): Promise<File> {
+    await delay(400);
+    const destination = new File(Paths.cache, fileName);
+    destination.create({ overwrite: true });
+    destination.write(
+      `Ceci est un fichier de démonstration.\n\n` +
+        `Chemin distant simulé : ${path}\n\n` +
+        `(Mode démo — aucun vrai serveur agOO n'est contacté.)\n`
+    );
+    return destination;
+  }
+
+  logout(): void {
+    // rien à faire : pas de session réelle en mode démo
+  }
+}

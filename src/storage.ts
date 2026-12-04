@@ -1,0 +1,56 @@
+import * as SecureStore from 'expo-secure-store';
+import type { AgooConfig } from './agoo';
+
+const KEY = 'agoo_config_v1';
+// Indicateur en clair (non protégé) qui dit comment lire KEY. On ne peut
+// pas savoir à l'avance si l'entrée protégée exige une authentification
+// sans déclencher le capteur, donc ce drapeau reste toujours lisible.
+const BIOMETRIC_FLAG_KEY = 'agoo_config_biometric_v1';
+
+const PROMPT = 'Déverrouille agOO pour continuer';
+
+function biometricOptions(useBiometrics: boolean): SecureStore.SecureStoreOptions | undefined {
+  return useBiometrics ? { requireAuthentication: true, authenticationPrompt: PROMPT } : undefined;
+}
+
+// Vrai si l'appareil a un capteur biométrique configuré (empreinte/visage).
+export function biometricsAvailable(): boolean {
+  try {
+    return SecureStore.canUseBiometricAuthentication();
+  } catch {
+    return false;
+  }
+}
+
+// Indique si l'utilisateur a choisi de protéger ses identifiants par
+// biométrie. Lecture toujours libre (pas de prompt) car non protégée.
+export async function isBiometricLockEnabled(): Promise<boolean> {
+  const flag = await SecureStore.getItemAsync(BIOMETRIC_FLAG_KEY);
+  return flag === 'true';
+}
+
+// Un identifiant est-il déjà enregistré, sans déclencher de prompt
+// biométrique (utile pour choisir l'écran initial à afficher).
+export async function hasSavedConfig(): Promise<boolean> {
+  return (await SecureStore.getItemAsync(BIOMETRIC_FLAG_KEY)) !== null;
+}
+
+export async function saveConfig(cfg: AgooConfig, useBiometrics: boolean): Promise<void> {
+  // On supprime puis recrée l'entrée : changer de mode de protection sur
+  // une entrée existante a un comportement peu fiable sur Android.
+  await SecureStore.deleteItemAsync(KEY).catch(() => {});
+  await SecureStore.setItemAsync(KEY, JSON.stringify(cfg), biometricOptions(useBiometrics));
+  await SecureStore.setItemAsync(BIOMETRIC_FLAG_KEY, useBiometrics ? 'true' : 'false');
+}
+
+// Peut déclencher le prompt biométrique si la protection est activée.
+export async function loadConfig(): Promise<AgooConfig | null> {
+  const useBiometrics = await isBiometricLockEnabled();
+  const raw = await SecureStore.getItemAsync(KEY, biometricOptions(useBiometrics));
+  return raw ? (JSON.parse(raw) as AgooConfig) : null;
+}
+
+export async function clearConfig(): Promise<void> {
+  await SecureStore.deleteItemAsync(KEY);
+  await SecureStore.deleteItemAsync(BIOMETRIC_FLAG_KEY);
+}
