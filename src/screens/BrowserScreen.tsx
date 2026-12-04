@@ -247,7 +247,8 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
   }
 
   // Envoi (ou remplacement) du fichier choisi, avec indicateur de
-  // chargement. Renvoie true si la copie temporaire peut être supprimée.
+  // chargement. La copie temporaire du fichier (cache du sélecteur) est
+  // supprimée dès que l'envoi est terminé, abandonné ou en échec.
   async function sendFile(name: string, remotePath: string, localUri: string, override: boolean) {
     setUploadingName(name);
     try {
