@@ -148,6 +148,9 @@ export default function BrowserScreen({
   // contenu d'un autre dossier que le dossier en cours.
   const pathRef = useRef(path);
   const loadSeq = useRef(0);
+  // Nom du fichier en cours de téléchargement : un seul à la fois, car
+  // chaque téléchargement vide le dossier des précédents (files.ts).
+  const downloadingRef = useRef<string | null>(null);
 
   const load = useCallback(async () => {
     const target = path;
@@ -285,6 +288,14 @@ export default function BrowserScreen({
   }
 
   async function downloadItem(item: ResourceItem) {
+    if (downloadingRef.current !== null) {
+      Alert.alert(
+        'Téléchargement en cours',
+        `Attends la fin du téléchargement de « ${downloadingRef.current} » avant d'en lancer un autre.`
+      );
+      return;
+    }
+    downloadingRef.current = item.name;
     setBusyName(item.name);
     setActivity(`Téléchargement de « ${item.name} »…`);
     // Android : notification pendant le téléchargement (l'app peut passer
@@ -312,6 +323,7 @@ export default function BrowserScreen({
       setActivity(null);
       showError(e);
     } finally {
+      downloadingRef.current = null;
       setTransferNotification('download', null);
       setBusyName(null);
     }
