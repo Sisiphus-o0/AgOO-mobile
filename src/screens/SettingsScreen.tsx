@@ -1,19 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import {
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Text,
-  View,
-} from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { AgooClient, AgooConfig } from '../agoo';
 import { createAgooClient } from '../files';
 import { lockPolicyDescription } from '../lockPolicy';
 import { biometricsAvailable, isBiometricLockEnabled } from '../storage';
-import { colors, fonts, radius, space, type } from '../theme';
+import { fonts, makeStyles, radius, space, useTheme } from '../theme';
 import Button from '../ui/Button';
 import { ErrorNotice } from '../ui/States';
 import TextField from '../ui/TextField';
@@ -62,6 +54,8 @@ export default function SettingsScreen({
   message,
 }: Props) {
   const insets = useSafeAreaInsets();
+  const { colors, type } = useTheme();
+  const styles = useStyles();
   const [link, setLink] = useState(linkFromConfig(initial));
   const [login, setLogin] = useState(initial?.login ?? '');
   const [password, setPassword] = useState(initial?.password ?? '');
@@ -182,7 +176,7 @@ export default function SettingsScreen({
               value={useBio}
               onValueChange={setUseBio}
               trackColor={{ true: colors.petrol, false: colors.line }}
-              thumbColor={colors.paper}
+              thumbColor={colors.switchThumb}
               ios_backgroundColor={colors.line}
               accessibilityLabel="Verrouiller avec l'empreinte ou le visage"
             />
@@ -204,7 +198,7 @@ export default function SettingsScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles(({ colors }) => ({
   flex: { flex: 1, backgroundColor: colors.mist },
   container: { paddingHorizontal: space.xl, flexGrow: 1, gap: space.xl },
   brand: { gap: space.sm },
@@ -228,4 +222,4 @@ const styles = StyleSheet.create({
   optionText: { flex: 1, gap: 2 },
   actions: { gap: space.xs },
   footer: { textAlign: 'center', marginTop: 'auto' },
-});
+}));

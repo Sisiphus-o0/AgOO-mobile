@@ -1,5 +1,6 @@
 import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
+import * as SystemUI from 'expo-system-ui';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, BackHandler, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -18,7 +19,7 @@ import {
   saveConfig,
   verifyBiometricUnlock,
 } from './src/storage';
-import { colors, fontAssets, fonts } from './src/theme';
+import { fontAssets, fonts, makeStyles, useTheme } from './src/theme';
 
 type Phase = 'checking' | 'locked' | 'connecting' | 'settings' | 'browser';
 
@@ -34,6 +35,9 @@ export default function App() {
   // Sans la police (échec de chargement), l'app reste utilisable avec la
   // police système.
   const [fontsLoaded, fontError] = useFonts(fontAssets);
+  // Thème clair / sombre : suit le réglage du téléphone.
+  const theme = useTheme();
+  const styles = useStyles();
   const [phase, setPhase] = useState<Phase>('checking');
   const [config, setConfig] = useState<AgooConfig | null>(null);
   const [client, setClient] = useState<AgooApi | null>(null);
@@ -57,6 +61,12 @@ export default function App() {
       setSessionLocked(true);
     }
   );
+
+  // Fond de la fenêtre native (visible pendant les transitions et derrière
+  // les fenêtres modales) accordé au thème.
+  useEffect(() => {
+    SystemUI.setBackgroundColorAsync(theme.colors.mist).catch(() => {});
+  }, [theme]);
 
   useEffect(() => {
     // Fichiers temporaires laissés par une session précédente
@@ -193,7 +203,7 @@ export default function App() {
   if (phase === 'checking' || phase === 'connecting') {
     screen = (
       <View style={styles.center}>
-        <ActivityIndicator color={colors.petrol} />
+        <ActivityIndicator color={theme.colors.petrol} />
         {phase === 'connecting' && <Text style={styles.connecting}>Connexion…</Text>}
       </View>
     );
@@ -271,15 +281,15 @@ export default function App() {
           </View>
         )}
       </View>
-      <StatusBar style="dark" />
+      <StatusBar style={theme.dark ? 'light' : 'dark'} />
     </SafeAreaProvider>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles(({ colors }) => ({
   root: { flex: 1, backgroundColor: colors.mist },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, backgroundColor: colors.mist },
   connecting: { fontFamily: fonts.medium, fontSize: 15, color: colors.muted },
   cover: { backgroundColor: colors.mist, alignItems: 'center', justifyContent: 'center' },
   coverMark: { fontFamily: fonts.semibold, fontSize: 44, letterSpacing: -1, color: colors.petrol },
-});
+}));

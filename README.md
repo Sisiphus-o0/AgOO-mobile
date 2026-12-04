@@ -25,6 +25,7 @@ Parcourir ses fichiers, envoyer, télécharger, rappeler depuis l'archive — de
 - **Verrouillage par empreinte / visage** — identifiants chiffrés dans le trousseau de l'appareil (SecureStore). Si l'option est activée, l'app se verrouille à l'ouverture, après 1 min en arrière-plan et après 5 min sans activité (voir [Verrouillage](#verrouillage)).
 - **Navigation** dans l'arborescence, tri dossiers d'abord, tirer pour rafraîchir, bouton retour Android pour remonter d'un dossier. L'état de chaque fichier se lit d'un coup d'œil : disponible, **Archivé** (sur bande) ou **Rappel en cours**.
 - **Menu d'un fichier** en feuille d'actions (bas de l'écran), identique sur iOS et Android.
+- **Mode sombre** — suit automatiquement le réglage clair / sombre du téléphone.
 - **Envoi** de fichiers (protocole TUS), avec proposition de remplacement si le fichier existe déjà. Le contenu est envoyé nativement depuis le fichier : pas de limite de durée, pas de copie en mémoire.
 - **Téléchargement** puis partage via la feuille de partage native.
 - **Rappel depuis l'archive** des fichiers hors ligne (bande).
@@ -71,7 +72,9 @@ Une seule couleur d'action (bleu pétrole), du texte sombre sur fond clair, une 
 - **Menu d'un fichier** et **menu général** (⋯ : synchroniser, se déconnecter) en feuille d'actions. Elles remplacent les menus faits avec `Alert.alert` : sur Android, une alerte n'affiche que 3 boutons et ignorait les suivants (le menu d'un fichier en a 4 : « Annuler » disparaissait et le menu ne pouvait plus être fermé sans choisir une action). La feuille se ferme avec « Annuler », en touchant à côté ou avec le bouton retour.
 - Les confirmations à deux choix (supprimer, remplacer un fichier existant) restent des alertes natives.
 
-Thème (couleurs, typographie, espacements) : `src/theme.ts`. Composants : `src/ui/`.
+**Mode sombre** : l'app suit le réglage clair / sombre du téléphone, et change de thème dès qu'il change (`userInterfaceStyle: "automatic"` dans `app.json` ; `expo-system-ui` est requis pour qu'Android en tienne compte). Le thème sombre garde la même logique : fonds bleu-vert très foncés plutôt qu'un noir neutre, accent pétrole éclairci, mêmes couleurs d'état (indigo, ambre) adaptées. Les contrastes texte / fond atteignent le niveau AA du WCAG dans les deux thèmes.
+
+Thème (couleurs claires et sombres, typographie, espacements) : `src/theme.ts`. Un composant lit le thème courant avec `useTheme()` et déclare ses styles avec `makeStyles()`, qui les crée une fois par thème. Composants : `src/ui/`.
 
 ## Verrouillage
 
@@ -98,7 +101,7 @@ src/
 ├── storage.ts               Persistance SecureStore + option biométrique
 ├── lockPolicy.ts            Règles du verrouillage automatique (délais)
 ├── autoLock.ts              Hook useAutoLock : arrière-plan et inactivité
-├── theme.ts                 Couleurs, typographie, espacements
+├── theme.ts                 Couleurs (clair / sombre), typographie, espacements, useTheme / makeStyles
 ├── ui/
 │   ├── ActionSheet.tsx      Feuille d'actions (menus)
 │   ├── Button.tsx           Boutons (principal, secondaire, discret)
@@ -171,7 +174,7 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 - [ ] Affichage de l'espace utilisé (`getUsage()` existe déjà côté client).
 - [ ] Création de dossiers, renommage, envoi multiple.
 - [x] Refonte de l'interface (thème, feuilles d'actions, états des fichiers).
-- [ ] Mode sombre.
+- [x] Mode sombre (suit le réglage du téléphone).
 
 ### Optimisation du code
 

@@ -1,8 +1,8 @@
 import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React, { type ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, fonts, space, TOUCH, type } from '../theme';
+import { fonts, makeStyles, space, TOUCH, useTheme } from '../theme';
 
 export const ROOT_TITLE = 'Mes fichiers';
 
@@ -27,6 +27,8 @@ type Props = {
 // nom du dossier en grand titre — c'est lui qui dit où l'on se trouve.
 export default function FolderHeader({ path, onBack, left, right, children }: Props) {
   const insets = useSafeAreaInsets();
+  const { colors, type } = useTheme();
+  const styles = useStyles();
   const parentName = folderTitle(parentPath(path));
   return (
     <View style={[styles.wrap, { paddingTop: insets.top + space.xs }]}>
@@ -67,6 +69,8 @@ export function HeaderIconButton({
   label: string;
   onPress: () => void;
 }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   return (
     <Pressable
       accessibilityRole="button"
@@ -80,7 +84,7 @@ export function HeaderIconButton({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles(({ colors }) => ({
   wrap: {
     paddingHorizontal: space.lg,
     paddingBottom: space.md,
@@ -97,4 +101,4 @@ const styles = StyleSheet.create({
   backLabel: { fontFamily: fonts.medium, fontSize: 16, color: colors.petrol },
   iconButton: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center', marginRight: -10 },
   pressed: { opacity: 0.55 },
-});
+}));

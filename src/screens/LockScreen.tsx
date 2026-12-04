@@ -1,8 +1,8 @@
 import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, space, type } from '../theme';
+import { makeStyles, space, useTheme } from '../theme';
 import Button from '../ui/Button';
 
 type Props = {
@@ -23,6 +23,8 @@ export default function LockScreen({
   onSecondary,
 }: Props) {
   const insets = useSafeAreaInsets();
+  const { colors, type } = useTheme();
+  const styles = useStyles();
   return (
     <View style={[styles.screen, { paddingTop: insets.top, paddingBottom: insets.bottom + space.xl }]}>
       <View style={styles.center}>
@@ -45,7 +47,7 @@ export default function LockScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles(({ colors }) => ({
   screen: { flex: 1, backgroundColor: colors.mist, paddingHorizontal: space.xl },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.sm },
   badge: {
@@ -61,4 +63,4 @@ const styles = StyleSheet.create({
   muted: { color: colors.muted },
   error: { color: colors.danger, marginTop: space.sm },
   actions: { gap: space.xs },
-});
+}));

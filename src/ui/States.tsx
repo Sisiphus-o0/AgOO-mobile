@@ -1,11 +1,13 @@
 import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
-import { colors, fonts, radius, space, type } from '../theme';
+import { ActivityIndicator, Text, View } from 'react-native';
+import { fonts, makeStyles, radius, space, useTheme } from '../theme';
 import Button, { type IconName } from './Button';
 
 // Dossier vide : dit quoi faire, pas seulement que c'est vide.
 export function EmptyState({ icon, title, text }: { icon: IconName; title: string; text?: string }) {
+  const { colors, type } = useTheme();
+  const styles = useStyles();
   return (
     <View style={styles.empty}>
       <View style={styles.emptyIcon}>
@@ -18,6 +20,8 @@ export function EmptyState({ icon, title, text }: { icon: IconName; title: strin
 }
 
 export function ErrorNotice({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  const { colors, type } = useTheme();
+  const styles = useStyles();
   return (
     <View style={styles.error}>
       <View style={styles.errorRow}>
@@ -31,6 +35,7 @@ export function ErrorNotice({ message, onRetry }: { message: string; onRetry?: (
 
 // Petit bandeau d'information sous le titre (mode démo...).
 export function Tag({ text }: { text: string }) {
+  const styles = useStyles();
   return (
     <View style={styles.tag}>
       <Text style={styles.tagText}>{text}</Text>
@@ -41,12 +46,14 @@ export function Tag({ text }: { text: string }) {
 // Action en cours (envoi, téléchargement...) ou qui vient d'aboutir
 // (done), affichée en bas de l'écran.
 export function TransferBar({ text, done = false }: { text: string; done?: boolean }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   return (
     <View style={styles.transfer} accessibilityLiveRegion="polite" accessibilityRole="alert">
       {done ? (
-        <Ionicons name="checkmark-circle" size={22} color={colors.doneOnInk} />
+        <Ionicons name="checkmark-circle" size={22} color={colors.doneOnInverse} />
       ) : (
-        <ActivityIndicator color={colors.paper} />
+        <ActivityIndicator color={colors.onInverse} />
       )}
       <Text style={styles.transferText} numberOfLines={2}>
         {text}
@@ -55,7 +62,7 @@ export function TransferBar({ text, done = false }: { text: string; done?: boole
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles(({ colors }) => ({
   empty: { alignItems: 'center', paddingHorizontal: space.xxl, paddingTop: 64, gap: space.sm },
   emptyIcon: {
     width: 64,
@@ -91,11 +98,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.md,
-    backgroundColor: colors.ink,
+    backgroundColor: colors.inverse,
     borderRadius: radius.field,
     paddingHorizontal: space.lg,
     paddingVertical: space.md,
     minHeight: 52,
   },
-  transferText: { flex: 1, fontFamily: fonts.medium, fontSize: 15, color: colors.paper },
-});
+  transferText: { flex: 1, fontFamily: fonts.medium, fontSize: 15, color: colors.onInverse },
+}));

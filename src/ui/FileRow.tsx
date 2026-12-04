@@ -1,8 +1,8 @@
 import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { formatBytes, type ResourceItem } from '../agoo';
-import { colors, fonts, radius, space, TOUCH, type } from '../theme';
+import { fonts, makeStyles, radius, space, TOUCH, useTheme, type Palette } from '../theme';
 import type { IconName } from './Button';
 
 export type FileState = 'folder' | 'online' | 'archived' | 'recalling';
@@ -29,16 +29,24 @@ function iconFor(item: ResourceItem, state: FileState): IconName {
   return EXTENSION_ICONS.find(([re]) => re.test(item.name))?.[1] ?? 'document-outline';
 }
 
-const TILE_COLORS: Record<FileState, { fg: string; bg: string }> = {
-  folder: { fg: colors.petrol, bg: colors.petrolTint },
-  online: { fg: colors.inkSoft, bg: colors.mist },
-  archived: { fg: colors.tape, bg: colors.tapeTint },
-  recalling: { fg: colors.amber, bg: colors.amberTint },
-};
+function tileColors(state: FileState, c: Palette): { fg: string; bg: string } {
+  switch (state) {
+    case 'folder':
+      return { fg: c.petrol, bg: c.petrolTint };
+    case 'archived':
+      return { fg: c.tape, bg: c.tapeTint };
+    case 'recalling':
+      return { fg: c.amber, bg: c.amberTint };
+    default:
+      return { fg: c.inkSoft, bg: c.mist };
+  }
+}
 
 export function FileTile({ item, size = 40 }: { item: ResourceItem; size?: number }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const state = fileState(item);
-  const { fg, bg } = TILE_COLORS[state];
+  const { fg, bg } = tileColors(state, colors);
   return (
     <View style={[styles.tile, { width: size, height: size, backgroundColor: bg }]}>
       <Ionicons name={iconFor(item, state)} size={Math.round(size * 0.55)} color={fg} />
@@ -49,6 +57,8 @@ export function FileTile({ item, size = 40 }: { item: ResourceItem; size?: numbe
 // Pastille d'état : seuls les fichiers qui ne sont pas directement
 // disponibles en portent une.
 export function StatePill({ state }: { state: FileState }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   if (state !== 'archived' && state !== 'recalling') return null;
   const archived = state === 'archived';
   return (
@@ -80,6 +90,8 @@ type Props = {
 };
 
 export default function FileRow({ item, onPress, busy = false, disabled = false, compact = false }: Props) {
+  const { colors, type } = useTheme();
+  const styles = useStyles();
   const state = fileState(item);
   return (
     <Pressable
@@ -112,7 +124,7 @@ export default function FileRow({ item, onPress, busy = false, disabled = false,
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles(({ colors }) => ({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -122,10 +134,10 @@ const styles = StyleSheet.create({
     paddingVertical: space.sm,
     backgroundColor: colors.paper,
   },
-  rowPressed: { backgroundColor: colors.mist },
+  rowPressed: { backgroundColor: colors.pressed },
   tile: { borderRadius: radius.tile, alignItems: 'center', justifyContent: 'center' },
   info: { flex: 1, gap: 2 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   pill: { borderRadius: radius.pill, paddingHorizontal: space.sm, paddingVertical: 1 },
   pillText: { fontFamily: fonts.medium, fontSize: 12, lineHeight: 16 },
-});
+}));

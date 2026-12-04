@@ -1,7 +1,7 @@
 import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
-import { colors, fonts, radius, space, type } from '../theme';
+import { Pressable, Text, TextInput, View, type TextInputProps } from 'react-native';
+import { fonts, makeStyles, radius, space, useTheme } from '../theme';
 
 type Props = TextInputProps & {
   label: string;
@@ -11,17 +11,23 @@ type Props = TextInputProps & {
 };
 
 export default function TextField({ label, hint, secret = false, style, ...input }: Props) {
+  const theme = useTheme();
+  const { colors } = theme;
+  const styles = useStyles();
   const [focused, setFocused] = useState(false);
   const [revealed, setRevealed] = useState(false);
   return (
     <View style={styles.wrap}>
-      <Text style={type.label}>{label}</Text>
+      <Text style={theme.type.label}>{label}</Text>
       <View style={[styles.field, focused && styles.fieldFocused]}>
         <TextInput
           {...input}
           accessibilityLabel={input.accessibilityLabel ?? label}
           style={[styles.input, style]}
           placeholderTextColor={colors.muted}
+          selectionColor={colors.petrol}
+          cursorColor={colors.petrol}
+          keyboardAppearance={theme.dark ? 'dark' : 'light'}
           secureTextEntry={secret && !revealed}
           onFocus={(e) => {
             setFocused(true);
@@ -44,12 +50,12 @@ export default function TextField({ label, hint, secret = false, style, ...input
           </Pressable>
         )}
       </View>
-      {hint && <Text style={[type.small, styles.hint]}>{hint}</Text>}
+      {hint && <Text style={[theme.type.small, styles.hint]}>{hint}</Text>}
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles(({ colors }) => ({
   wrap: { gap: 6 },
   field: {
     flexDirection: 'row',
@@ -70,4 +76,4 @@ const styles = StyleSheet.create({
   },
   reveal: { paddingHorizontal: space.md },
   hint: { marginTop: 2 },
-});
+}));

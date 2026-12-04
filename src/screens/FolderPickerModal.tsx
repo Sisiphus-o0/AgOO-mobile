@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { isSessionExpiredError, type AgooApi, type ResourceItem } from '../agoo';
-import { colors, fonts, space, TOUCH, type } from '../theme';
+import { fonts, makeStyles, space, TOUCH, useTheme } from '../theme';
 import Button from '../ui/Button';
 import FileRow from '../ui/FileRow';
 import FolderHeader, { folderTitle, parentPath } from '../ui/FolderHeader';
@@ -55,6 +55,8 @@ function FolderPicker({
   setPath,
 }: Props & { path: string; setPath: (p: string) => void }) {
   const insets = useSafeAreaInsets();
+  const { colors, type } = useTheme();
+  const styles = useStyles();
   const [folders, setFolders] = useState<ResourceItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -146,10 +148,11 @@ function FolderPicker({
 }
 
 function Separator() {
+  const styles = useStyles();
   return <View style={styles.separator} />;
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles(({ colors }) => ({
   flex: { flex: 1, backgroundColor: colors.mist },
   listContent: { flexGrow: 1 },
   subtitle: { color: colors.inkSoft },
@@ -165,4 +168,4 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.line,
   },
-});
+}));

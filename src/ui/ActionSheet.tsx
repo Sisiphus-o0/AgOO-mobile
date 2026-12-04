@@ -2,7 +2,7 @@ import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React, { useEffect, useRef, type ReactNode } from 'react';
 import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, fonts, radius, space, TOUCH, type } from '../theme';
+import { fonts, makeStyles, radius, space, TOUCH, useTheme } from '../theme';
 import type { IconName } from './Button';
 
 export type SheetAction = {
@@ -78,6 +78,8 @@ function Sheet({
   onChoose,
 }: Omit<Props, 'visible'> & { onChoose: (a: SheetAction) => void }) {
   const insets = useSafeAreaInsets();
+  const { colors, type } = useTheme();
+  const styles = useStyles();
   return (
     <View style={styles.root}>
       <Pressable
@@ -123,7 +125,7 @@ function Sheet({
         <Pressable
           accessibilityRole="button"
           onPress={onClose}
-          style={({ pressed }) => [styles.cancel, pressed && styles.actionPressed]}
+          style={({ pressed }) => [styles.cancel, pressed && styles.cancelPressed]}
         >
           <Text style={styles.cancelLabel}>Annuler</Text>
         </Pressable>
@@ -132,7 +134,7 @@ function Sheet({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles(({ colors }) => ({
   root: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
   sheet: {
     backgroundColor: colors.paper,
@@ -169,7 +171,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.md,
     borderRadius: radius.field,
   },
-  actionPressed: { backgroundColor: colors.mist },
+  actionPressed: { backgroundColor: colors.pressed },
   actionText: { flex: 1, paddingVertical: space.sm },
   actionLabel: { fontFamily: fonts.medium, fontSize: 16, lineHeight: 22 },
   cancel: {
@@ -180,5 +182,6 @@ const styles = StyleSheet.create({
     marginTop: space.xs,
     backgroundColor: colors.mist,
   },
+  cancelPressed: { backgroundColor: colors.pressed },
   cancelLabel: { fontFamily: fonts.semibold, fontSize: 16, color: colors.ink },
-});
+}));

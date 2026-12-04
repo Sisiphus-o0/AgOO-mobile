@@ -22,7 +22,7 @@ import {
   type ResourceItem,
 } from '../agoo';
 import { discardPickedFile } from '../files';
-import { colors, fonts, radius, space, TOUCH } from '../theme';
+import { fonts, makeStyles, radius, space, TOUCH, useTheme } from '../theme';
 import ActionSheet, { type SheetAction } from '../ui/ActionSheet';
 import FileRow, { describeFile, fileState, FileTile } from '../ui/FileRow';
 import FolderHeader, { HeaderIconButton, parentPath } from '../ui/FolderHeader';
@@ -56,6 +56,8 @@ const DONE_NOTICE_MS = 4000;
 
 export default function BrowserScreen({ client, onLogout, isDemo, account, locked = false }: Props) {
   const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
+  const styles = useStyles();
   const [path, setPath] = useState('');
   const [items, setItems] = useState<ResourceItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -388,7 +390,7 @@ export default function BrowserScreen({ client, onLogout, isDemo, account, locke
             disabled={working}
             style={({ pressed }) => [styles.fab, pressed && styles.fabPressed, working && styles.fabDisabled]}
           >
-            <Ionicons name="cloud-upload-outline" size={22} color={colors.paper} />
+            <Ionicons name="cloud-upload-outline" size={22} color={colors.onPetrol} />
             <Text style={styles.fabLabel}>Envoyer</Text>
           </Pressable>
         )}
@@ -427,10 +429,13 @@ export default function BrowserScreen({ client, onLogout, isDemo, account, locke
 }
 
 function Separator() {
+  const styles = useStyles();
   return <View style={styles.separator} />;
 }
 
 function AccountBadge() {
+  const { colors } = useTheme();
+  const styles = useStyles();
   return (
     <View style={styles.accountBadge}>
       <Ionicons name="person-outline" size={22} color={colors.petrol} />
@@ -438,7 +443,7 @@ function AccountBadge() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles(({ colors }) => ({
   flex: { flex: 1, backgroundColor: colors.mist },
   listContent: { flexGrow: 1 },
   // Le séparateur commence après la vignette, comme dans les listes natives.
@@ -453,7 +458,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.xl,
     borderRadius: radius.pill,
     backgroundColor: colors.petrol,
-    shadowColor: colors.ink,
+    shadowColor: colors.shadow,
     shadowOpacity: 0.22,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },
@@ -461,7 +466,7 @@ const styles = StyleSheet.create({
   },
   fabPressed: { backgroundColor: colors.petrolPressed },
   fabDisabled: { opacity: 0.5 },
-  fabLabel: { fontFamily: fonts.semibold, fontSize: 16, color: colors.paper },
+  fabLabel: { fontFamily: fonts.semibold, fontSize: 16, color: colors.onPetrol },
   accountBadge: {
     width: 44,
     height: 44,
@@ -470,4 +475,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-});
+}));

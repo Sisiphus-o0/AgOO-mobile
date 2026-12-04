@@ -3,13 +3,12 @@ import React from 'react';
 import {
   ActivityIndicator,
   Pressable,
-  StyleSheet,
   Text,
   View,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { colors, fonts, radius, TOUCH } from '../theme';
+import { fonts, makeStyles, radius, TOUCH, useTheme } from '../theme';
 
 export type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -34,11 +33,20 @@ export default function Button({
   disabled = false,
   style,
 }: Props) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const inactive = disabled || loading;
   const dimmed = disabled && !loading;
   // Couleurs pleines plutôt qu'une opacité pour l'état désactivé : le
   // texte reste net et lisible.
-  const fg = variant === 'primary' ? colors.paper : dimmed ? colors.muted : colors.petrol;
+  const fg =
+    variant === 'primary'
+      ? dimmed
+        ? colors.onPetrolDisabled
+        : colors.onPetrol
+      : dimmed
+        ? colors.muted
+        : colors.petrol;
   return (
     <Pressable
       accessibilityRole="button"
@@ -70,7 +78,7 @@ export default function Button({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles(({ colors }) => ({
   base: {
     minHeight: TOUCH + 8,
     borderRadius: radius.field,
@@ -88,4 +96,4 @@ const styles = StyleSheet.create({
   secondaryDisabled: { backgroundColor: colors.mist },
   content: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   label: { fontFamily: fonts.semibold, fontSize: 16, lineHeight: 22 },
-});
+}));
