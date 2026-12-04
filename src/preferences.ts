@@ -7,9 +7,12 @@ export type ThemePreference = 'light' | 'dark' | 'system';
 
 export type Preferences = {
   theme: ThemePreference;
+  // Autorisation des notifications déjà demandée (Android 13+) : on ne
+  // la redemande pas à chaque envoi.
+  notificationsAsked: boolean;
 };
 
-const DEFAULTS: Preferences = { theme: 'system' };
+const DEFAULTS: Preferences = { theme: 'system', notificationsAsked: false };
 const FILE_NAME = 'agoo-preferences.json';
 
 function preferencesFile(): File {
@@ -25,15 +28,20 @@ export function loadPreferences(): Preferences {
     const file = preferencesFile();
     if (!file.exists) return { ...DEFAULTS };
     const data = JSON.parse(file.textSync());
-    return { theme: isThemePreference(data?.theme) ? data.theme : DEFAULTS.theme };
+    return {
+      theme: isThemePreference(data?.theme) ? data.theme : DEFAULTS.theme,
+      notificationsAsked: data?.notificationsAsked === true,
+    };
   } catch {
     return { ...DEFAULTS };
   }
 }
 
-export function savePreferences(prefs: Preferences): void {
+// Enregistre les préférences modifiées (les autres sont conservées).
+export function savePreferences(changes: Partial<Preferences>): void {
   try {
     const file = preferencesFile();
+    const prefs = { ...loadPreferences(), ...changes };
     if (!file.exists) file.create({ intermediates: true });
     file.write(JSON.stringify(prefs));
   } catch {
