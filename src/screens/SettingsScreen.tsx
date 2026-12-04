@@ -1,20 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
   StyleSheet,
   Switch,
   Text,
-  TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { AgooClient, AgooConfig } from '../agoo';
 import { createAgooClient } from '../files';
+import { lockPolicyDescription } from '../lockPolicy';
 import { biometricsAvailable, isBiometricLockEnabled } from '../storage';
+import { colors, fonts, radius, space, type } from '../theme';
+import Button from '../ui/Button';
+import { ErrorNotice } from '../ui/States';
+import TextField from '../ui/TextField';
 
 type Props = {
   initial: AgooConfig | null;
@@ -75,14 +77,14 @@ export default function SettingsScreen({
     }
   }, [bioAvailable, initial]);
 
-  const canSubmit = parseLink(link) !== null && login.trim() && password;
+  const canSubmit = parseLink(link) !== null && login.trim() !== '' && password !== '';
 
   async function handleSubmit() {
     setError(null);
     const parsed = parseLink(link);
     if (!parsed) {
       setError(
-        "Lien invalide : colle le lien tel qu'il t'a été envoyé, ex. https://agoo.saitis.net/tonidentifiant"
+        "Lien invalide : colle le lien tel qu'il t'a été envoyé, par exemple https://agoo.saitis.net/ton-identifiant"
       );
       return;
     }
@@ -110,7 +112,7 @@ export default function SettingsScreen({
       const detail = e?.message ?? String(e);
       setError(
         withBiometrics
-          ? `Connexion réussie, mais l'enregistrement des identifiants a échoué (empreinte ou visage annulé ?) : ${detail}\n\nRéessaie, ou désactive le déverrouillage biométrique.`
+          ? `Connexion réussie, mais l'enregistrement des identifiants a échoué (empreinte ou visage annulé ?) : ${detail}\n\nRéessaie, ou désactive le verrouillage par empreinte.`
           : `Connexion réussie, mais l'enregistrement des identifiants a échoué : ${detail}`
       );
       setBusy(false);
@@ -123,105 +125,107 @@ export default function SettingsScreen({
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView
+        style={styles.flex}
         contentContainerStyle={[
           styles.container,
-          { paddingTop: insets.top + 40, paddingBottom: insets.bottom + 24 },
+          { paddingTop: insets.top + 48, paddingBottom: insets.bottom + space.xl },
         ]}
         keyboardShouldPersistTaps="handled"
       >
-        <Text style={styles.title}>Connexion agOO</Text>
-        <Text style={styles.label}>Lien personnel reçu</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="https://agoo.saitis.net/tonidentifiant"
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-          value={link}
-          onChangeText={setLink}
-        />
-        <Text style={styles.label}>Identifiant de connexion</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="ton identifiant"
-          autoCapitalize="none"
-          autoCorrect={false}
-          value={login}
-          onChangeText={setLogin}
-        />
-        <Text style={styles.label}>Mot de passe</Text>
-        <TextInput
-          style={styles.input}
-          secureTextEntry
-          value={password}
-          onChangeText={setPassword}
-        />
+        <View style={styles.brand}>
+          <Text style={styles.wordmark} accessibilityRole="header">
+            agOO
+          </Text>
+          <Text style={[type.body, styles.tagline]}>
+            Connecte-toi avec le lien personnel qui t'a été envoyé.
+          </Text>
+        </View>
+
+        <View style={styles.form}>
+          <TextField
+            label="Lien personnel"
+            placeholder="https://agoo.saitis.net/ton-identifiant"
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            textContentType="URL"
+            value={link}
+            onChangeText={setLink}
+          />
+          <TextField
+            label="Identifiant"
+            autoCapitalize="none"
+            autoCorrect={false}
+            textContentType="username"
+            autoComplete="username"
+            value={login}
+            onChangeText={setLogin}
+          />
+          <TextField
+            label="Mot de passe"
+            secret
+            textContentType="password"
+            autoComplete="current-password"
+            value={password}
+            onChangeText={setPassword}
+            onSubmitEditing={() => canSubmit && !busy && handleSubmit()}
+          />
+        </View>
+
         {bioAvailable && (
-          <View style={styles.bioRow}>
-            <View style={styles.bioTextCol}>
-              <Text style={styles.bioLabel}>Déverrouiller avec l'empreinte / le visage</Text>
-              <Text style={styles.bioHint}>Évite de retaper le mot de passe à chaque ouverture</Text>
+          <View style={styles.option}>
+            <View style={styles.optionText}>
+              <Text style={type.bodyMedium}>Verrouiller avec l'empreinte ou le visage</Text>
+              <Text style={type.meta}>{lockPolicyDescription()}</Text>
             </View>
-            <Switch value={useBio} onValueChange={setUseBio} />
+            <Switch
+              value={useBio}
+              onValueChange={setUseBio}
+              trackColor={{ true: colors.petrol, false: colors.line }}
+              thumbColor={colors.paper}
+              ios_backgroundColor={colors.line}
+              accessibilityLabel="Verrouiller avec l'empreinte ou le visage"
+            />
           </View>
         )}
-        {error && <Text style={styles.error}>{error}</Text>}
-        <TouchableOpacity
-          style={[styles.button, (!canSubmit || busy) && styles.buttonDisabled]}
-          disabled={!canSubmit || busy}
-          onPress={handleSubmit}
-        >
-          {busy ? (
-            <ActivityIndicator color="#fff" />
-          ) : (
-            <Text style={styles.buttonText}>Se connecter</Text>
-          )}
-        </TouchableOpacity>
-        <Text style={styles.hint}>
-          Les identifiants sont stockés uniquement sur cet appareil (SecureStore).
+
+        {error && <ErrorNotice message={error} />}
+
+        <View style={styles.actions}>
+          <Button label="Se connecter" onPress={handleSubmit} loading={busy} disabled={!canSubmit} />
+          <Button label="Essayer la démo, sans compte" variant="quiet" onPress={onDemo} disabled={busy} />
+        </View>
+
+        <Text style={[type.small, styles.footer]}>
+          Tes identifiants restent sur cet appareil, dans son coffre sécurisé.
         </Text>
-        <TouchableOpacity onPress={onDemo} disabled={busy} style={styles.demoLinkRow}>
-          <Text style={styles.demoLink}>Voir une démo (sans serveur)</Text>
-        </TouchableOpacity>
       </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  container: { padding: 24, flexGrow: 1 },
-  title: { fontSize: 24, fontWeight: '700', marginBottom: 24 },
-  label: { fontSize: 13, color: '#555', marginBottom: 4, marginTop: 12 },
-  input: {
-    borderWidth: 1,
-    borderColor: '#ccc',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 16,
+  flex: { flex: 1, backgroundColor: colors.mist },
+  container: { paddingHorizontal: space.xl, flexGrow: 1, gap: space.xl },
+  brand: { gap: space.sm },
+  wordmark: {
+    fontFamily: fonts.semibold,
+    fontSize: 44,
+    lineHeight: 50,
+    letterSpacing: -1,
+    color: colors.petrol,
   },
-  button: {
-    backgroundColor: '#2563eb',
-    borderRadius: 8,
-    paddingVertical: 14,
-    alignItems: 'center',
-    marginTop: 24,
-  },
-  buttonDisabled: { opacity: 0.5 },
-  buttonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  error: { color: '#dc2626', marginTop: 16 },
-  hint: { color: '#888', fontSize: 12, marginTop: 16, textAlign: 'center' },
-  bioRow: {
+  tagline: { color: colors.inkSoft, maxWidth: 320 },
+  form: { gap: space.lg },
+  option: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 24,
-    gap: 12,
+    gap: space.md,
+    backgroundColor: colors.paper,
+    borderRadius: radius.field,
+    padding: space.lg,
   },
-  bioTextCol: { flex: 1 },
-  bioLabel: { fontSize: 14, fontWeight: '500' },
-  bioHint: { fontSize: 12, color: '#888', marginTop: 2 },
-  demoLinkRow: { marginTop: 20, alignItems: 'center' },
-  demoLink: { color: '#2563eb', fontSize: 14 },
+  optionText: { flex: 1, gap: 2 },
+  actions: { gap: space.xs },
+  footer: { textAlign: 'center', marginTop: 'auto' },
 });

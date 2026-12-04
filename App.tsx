@@ -1,18 +1,39 @@
+import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, BackHandler, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import type { AgooApi, AgooClient, AgooConfig } from './src/agoo';
+import { useAutoLock } from './src/autoLock';
 import { clearDownloads, clearTemporaryFiles, createAgooClient } from './src/files';
 import { MockAgooClient } from './src/mockClient';
 import BrowserScreen from './src/screens/BrowserScreen';
 import LockScreen from './src/screens/LockScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
-import { clearConfig, hasSavedConfig, loadConfig, saveConfig } from './src/storage';
+import {
+  clearConfig,
+  hasSavedConfig,
+  isBiometricLockEnabled,
+  loadConfig,
+  saveConfig,
+  verifyBiometricUnlock,
+} from './src/storage';
+import { colors, fontAssets, fonts } from './src/theme';
 
 type Phase = 'checking' | 'locked' | 'connecting' | 'settings' | 'browser';
 
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
 export default function App() {
+  // Sans la police (échec de chargement), l'app reste utilisable avec la
+  // police système.
+  const [fontsLoaded, fontError] = useFonts(fontAssets);
   const [phase, setPhase] = useState<Phase>('checking');
   const [config, setConfig] = useState<AgooConfig | null>(null);
   const [client, setClient] = useState<AgooApi | null>(null);
@@ -22,6 +43,21 @@ export default function App() {
   // automatique, session expirée...).
   const [loginMessage, setLoginMessage] = useState<string | null>(null);
 
+  // Verrouillage en cours de session (uniquement si l'utilisateur a choisi
+  // de protéger ses identifiants par empreinte ou visage).
+  const [lockEnabled, setLockEnabled] = useState(false);
+  const [sessionLocked, setSessionLocked] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+
+  const { appActive, onActivity } = useAutoLock(
+    lockEnabled && !sessionLocked && (phase === 'browser' || phase === 'settings'),
+    () => {
+      setUnlockError(null);
+      setSessionLocked(true);
+    }
+  );
+
   useEffect(() => {
     // Fichiers temporaires laissés par une session précédente
     // (téléchargements déjà partagés, envois interrompus).
@@ -29,9 +65,19 @@ export default function App() {
     attemptAutoConnect();
   }, []);
 
+  // Bouton retour Android sur l'écran verrouillé : sans effet (il ne doit
+  // pas naviguer dans les dossiers masqués derrière). Enregistré après celui
+  // de l'explorateur, il est appelé en premier.
+  useEffect(() => {
+    if (!sessionLocked) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => true);
+    return () => sub.remove();
+  }, [sessionLocked]);
+
   // Session perdue (jeton expiré, ou reconnexion impossible après le
   // réveil du serveur) : retour à l'écran de connexion. Les identifiants
-  // restent enregistrés et pré-remplis pour une reconnexion rapide.
+  // restent enregistrés et pré-remplis pour une reconnexion rapide ; le
+  // verrouillage reste actif sur cet écran.
   function handleSessionExpired(message: string) {
     setClient(null);
     setLoginMessage(message);
@@ -55,7 +101,7 @@ export default function App() {
     } catch (e: any) {
       // Prompt annulé/échoué : on propose de réessayer plutôt que de
       // perdre les identifiants enregistrés.
-      setLockError(e?.message ?? "Authentification annulée ou échouée");
+      setLockError(e?.message ?? 'Authentification annulée ou échouée');
       setPhase('locked');
       return;
     }
@@ -66,6 +112,7 @@ export default function App() {
     }
 
     setConfig(cfg);
+    setLockEnabled(await isBiometricLockEnabled());
     setPhase('connecting');
     try {
       const newClient = createAgooClient(cfg, handleSessionExpired);
@@ -84,6 +131,7 @@ export default function App() {
   async function handleConnected(cfg: AgooConfig, newClient: AgooClient, useBiometrics: boolean) {
     await saveConfig(cfg, useBiometrics);
     setConfig(cfg);
+    setLockEnabled(useBiometrics);
     setIsDemo(false);
     setClient(newClient);
     setLoginMessage(null);
@@ -92,6 +140,7 @@ export default function App() {
 
   function handleDemo() {
     setIsDemo(true);
+    setLockEnabled(false);
     setClient(new MockAgooClient());
     setPhase('browser');
   }
@@ -100,6 +149,7 @@ export default function App() {
     client?.logout();
     setClient(null);
     clearDownloads();
+    setSessionLocked(false);
     if (isDemo) {
       // Mode démo : rien n'a été enregistré, on ne touche pas au compte réel.
       setIsDemo(false);
@@ -107,6 +157,7 @@ export default function App() {
       return;
     }
     await clearConfig();
+    setLockEnabled(false);
     setConfig(null);
     setLoginMessage(null);
     setPhase('settings');
@@ -114,16 +165,36 @@ export default function App() {
 
   async function handleUseAnotherAccount() {
     await clearConfig();
+    setLockEnabled(false);
     setConfig(null);
     setLockError(null);
     setPhase('settings');
+  }
+
+  async function handleUnlock() {
+    setUnlocking(true);
+    setUnlockError(null);
+    try {
+      await verifyBiometricUnlock();
+      setSessionLocked(false);
+      onActivity();
+    } catch (e: any) {
+      setUnlockError(e?.message ?? 'Déverrouillage annulé ou échoué');
+    } finally {
+      setUnlocking(false);
+    }
+  }
+
+  if (!fontsLoaded && !fontError) {
+    return <View style={styles.center} />;
   }
 
   let screen: React.ReactNode = null;
   if (phase === 'checking' || phase === 'connecting') {
     screen = (
       <View style={styles.center}>
-        <ActivityIndicator />
+        <ActivityIndicator color={colors.petrol} />
+        {phase === 'connecting' && <Text style={styles.connecting}>Connexion…</Text>}
       </View>
     );
   } else if (phase === 'locked') {
@@ -132,11 +203,24 @@ export default function App() {
         busy={false}
         error={lockError}
         onUnlock={attemptAutoConnect}
-        onUseAnotherAccount={handleUseAnotherAccount}
+        onSecondary={handleUseAnotherAccount}
       />
     );
   } else if (phase === 'browser' && client) {
-    screen = <BrowserScreen client={client} onLogout={handleLogout} isDemo={isDemo} />;
+    const account = isDemo
+      ? { name: 'Mode démo', detail: 'Aucun compte connecté' }
+      : config
+        ? { name: config.login, detail: hostOf(config.baseUrl) }
+        : undefined;
+    screen = (
+      <BrowserScreen
+        client={client}
+        onLogout={handleLogout}
+        isDemo={isDemo}
+        account={account}
+        locked={sessionLocked}
+      />
+    );
   } else if (phase === 'settings') {
     screen = (
       <SettingsScreen
@@ -149,14 +233,53 @@ export default function App() {
     );
   }
 
+  const hidden = sessionLocked || (lockEnabled && !appActive);
+
   return (
     <SafeAreaProvider>
-      {screen}
-      <StatusBar style="auto" />
+      {/* Chaque contact avec l'écran relance le délai d'inactivité. */}
+      <View style={styles.root} onTouchStart={onActivity}>
+        <View
+          style={styles.root}
+          importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
+          accessibilityElementsHidden={hidden}
+        >
+          {screen}
+        </View>
+
+        {/* L'écran verrouillé recouvre l'app sans la démonter : dossier
+            ouvert et envoi en cours sont conservés. Les feuilles d'actions
+            et le sélecteur de dossier se ferment d'eux-mêmes (prop locked
+            de BrowserScreen). */}
+        {sessionLocked && (
+          <View style={StyleSheet.absoluteFill}>
+            <LockScreen
+              busy={unlocking}
+              error={unlockError}
+              onUnlock={handleUnlock}
+              secondaryLabel="Se déconnecter"
+              onSecondary={handleLogout}
+            />
+          </View>
+        )}
+
+        {/* Masque le contenu dans le sélecteur d'apps quand l'app n'est
+            plus au premier plan (au mieux : voir README). */}
+        {lockEnabled && !appActive && !sessionLocked && (
+          <View style={[StyleSheet.absoluteFill, styles.cover]}>
+            <Text style={styles.coverMark}>agOO</Text>
+          </View>
+        )}
+      </View>
+      <StatusBar style="dark" />
     </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  root: { flex: 1, backgroundColor: colors.mist },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, backgroundColor: colors.mist },
+  connecting: { fontFamily: fonts.medium, fontSize: 15, color: colors.muted },
+  cover: { backgroundColor: colors.mist, alignItems: 'center', justifyContent: 'center' },
+  coverMark: { fontFamily: fonts.semibold, fontSize: 44, letterSpacing: -1, color: colors.petrol },
 });

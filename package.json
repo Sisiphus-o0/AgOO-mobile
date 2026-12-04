@@ -5,6 +5,7 @@
   "license": "MIT",
   "main": "index.ts",
   "dependencies": {
+    "@expo-google-fonts/ibm-plex-sans": "^0.4.1",
     "@react-native-vector-icons/ionicons": "^14.0.0",
     "expo": "~57.0.34",
     "expo-document-picker": "~57.0.3",
@@ -28,6 +29,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit && tsc --noEmit -p test",
+    "test": "node --test --test-reporter=spec test/*.test.ts",
     "test:client": "node --test --test-reporter=spec test/agoo.test.ts"
   },
   "private": true

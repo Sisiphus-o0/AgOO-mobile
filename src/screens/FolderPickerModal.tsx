@@ -1,29 +1,21 @@
-import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  FlatList,
-  Modal,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { isSessionExpiredError, type AgooApi, type ResourceItem } from '../agoo';
+import { colors, fonts, space, TOUCH, type } from '../theme';
+import Button from '../ui/Button';
+import FileRow from '../ui/FileRow';
+import FolderHeader, { folderTitle, parentPath } from '../ui/FolderHeader';
+import { EmptyState, ErrorNotice } from '../ui/States';
 
 type Props = {
   visible: boolean;
   client: AgooApi;
-  title: string;
+  fileName: string; // fichier à déplacer
   initialPath: string;
   onCancel: () => void;
   onConfirm: (destinationPath: string) => void;
 };
-
-function parentPath(path: string): string {
-  return path.split('/').slice(0, -1).join('/');
-}
 
 // Le contenu d'un Modal est rendu dans sa propre fenêtre native : il lui
 // faut son propre SafeAreaProvider pour mesurer l'encoche et la barre
@@ -38,7 +30,13 @@ export default function FolderPickerModal(props: Props) {
   }
 
   return (
-    <Modal visible={props.visible} animationType="slide" onRequestClose={handleRequestClose}>
+    <Modal
+      visible={props.visible}
+      animationType="slide"
+      statusBarTranslucent
+      navigationBarTranslucent
+      onRequestClose={handleRequestClose}
+    >
       <SafeAreaProvider>
         <FolderPicker {...props} path={path} setPath={setPath} />
       </SafeAreaProvider>
@@ -49,7 +47,7 @@ export default function FolderPickerModal(props: Props) {
 function FolderPicker({
   visible,
   client,
-  title,
+  fileName,
   initialPath,
   onCancel,
   onConfirm,
@@ -75,9 +73,7 @@ function FolderPicker({
     try {
       const list = await client.listResources(target);
       if (!isCurrent()) return;
-      setFolders(
-        list.filter((i) => i.isDir).sort((a, b) => a.name.localeCompare(b.name))
-      );
+      setFolders(list.filter((i) => i.isDir).sort((a, b) => a.name.localeCompare(b.name)));
     } catch (e: any) {
       if (!isCurrent() || isSessionExpiredError(e)) return;
       setError(e?.message ?? String(e));
@@ -98,99 +94,75 @@ function FolderPicker({
     if (visible) load();
   }, [visible, load]);
 
-  const breadcrumb = path ? `/${path}` : '/ (racine)';
+  const cancel = (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onCancel}
+      hitSlop={8}
+      style={({ pressed }) => [styles.cancel, pressed && styles.pressed]}
+    >
+      <Text style={styles.cancelLabel}>Annuler</Text>
+    </Pressable>
+  );
 
   return (
     <View style={styles.flex}>
-      <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
-        <TouchableOpacity onPress={onCancel}>
-          <Text style={styles.headerLink}>Annuler</Text>
-        </TouchableOpacity>
-        <Text style={styles.headerTitle} numberOfLines={1}>
-          {title}
+      <FolderHeader path={path} onBack={() => setPath(parentPath(path))} right={cancel}>
+        <Text style={[type.body, styles.subtitle]} numberOfLines={2}>
+          Choisis le dossier où déplacer « {fileName} ».
         </Text>
-        <View style={{ width: 60 }} />
-      </View>
+      </FolderHeader>
 
-      <Text style={styles.breadcrumb} numberOfLines={1}>
-        {breadcrumb}
-      </Text>
-
-      {path !== '' && (
-        <TouchableOpacity style={styles.backRow} onPress={() => setPath(parentPath(path))}>
-          <Text style={styles.backText}>.. (remonter)</Text>
-        </TouchableOpacity>
-      )}
-
-      {error && <Text style={styles.error}>{error}</Text>}
+      {error && <ErrorNotice message={error} onRetry={load} />}
 
       <FlatList
+        style={styles.flex}
         data={folders}
         keyExtractor={(item) => item.path}
+        contentContainerStyle={styles.listContent}
+        ItemSeparatorComponent={Separator}
         ListEmptyComponent={
-          !loading && !error ? <Text style={styles.empty}>Aucun sous-dossier</Text> : null
+          error ? null : loading ? (
+            <ActivityIndicator style={styles.loader} color={colors.petrol} />
+          ) : (
+            <EmptyState icon="folder-outline" title="Aucun sous-dossier" text="Tu peux déplacer le fichier ici." />
+          )
         }
         renderItem={({ item }) => (
-          <TouchableOpacity
-            style={styles.row}
-            onPress={() => setPath(item.path.replace(/^\/+/, ''))}
-          >
-            <Ionicons name="folder" size={22} color="#2563eb" style={styles.rowIcon} />
-            <Text style={styles.rowName} numberOfLines={1}>
-              {item.name}
-            </Text>
-          </TouchableOpacity>
+          <FileRow item={item} compact onPress={() => setPath(item.path.replace(/^\/+/, ''))} />
         )}
       />
 
-      {loading && <ActivityIndicator style={styles.loader} />}
-
-      <TouchableOpacity
-        style={[styles.confirmButton, { marginBottom: insets.bottom + 16 }]}
-        onPress={() => onConfirm(path)}
-      >
-        <Text style={styles.confirmButtonText}>Déplacer ici</Text>
-      </TouchableOpacity>
+      <View style={[styles.bar, { paddingBottom: insets.bottom + space.md }]}>
+        <Button
+          label={`Déplacer dans « ${folderTitle(path)} »`}
+          icon="checkmark"
+          onPress={() => onConfirm(path)}
+          disabled={loading && folders.length === 0 && !error}
+        />
+      </View>
     </View>
   );
 }
 
+function Separator() {
+  return <View style={styles.separator} />;
+}
+
 const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: '#fff' },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingBottom: 12,
-    paddingHorizontal: 16,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#ddd',
+  flex: { flex: 1, backgroundColor: colors.mist },
+  listContent: { flexGrow: 1 },
+  subtitle: { color: colors.inkSoft },
+  cancel: { minHeight: TOUCH, justifyContent: 'center' },
+  cancelLabel: { fontFamily: fonts.medium, fontSize: 16, color: colors.petrol },
+  pressed: { opacity: 0.55 },
+  separator: { height: StyleSheet.hairlineWidth, backgroundColor: colors.line, marginLeft: space.lg + 40 + space.md },
+  loader: { marginTop: 64 },
+  bar: {
+    paddingHorizontal: space.lg,
+    paddingTop: space.md,
+    backgroundColor: colors.paper,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.line,
   },
-  headerTitle: { flex: 1, textAlign: 'center', fontWeight: '600' },
-  headerLink: { color: '#2563eb', fontSize: 14, width: 60 },
-  breadcrumb: { textAlign: 'center', color: '#888', fontSize: 12, paddingVertical: 8 },
-  backRow: { padding: 12, backgroundColor: '#f3f4f6' },
-  backText: { color: '#374151' },
-  error: { color: '#dc2626', padding: 12 },
-  empty: { textAlign: 'center', color: '#888', marginTop: 40 },
-  loader: { marginVertical: 8 },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#eee',
-  },
-  rowIcon: { marginRight: 12 },
-  rowName: { fontSize: 16, flex: 1 },
-  confirmButton: {
-    backgroundColor: '#2563eb',
-    paddingVertical: 14,
-    alignItems: 'center',
-    marginHorizontal: 16,
-    marginTop: 16,
-    borderRadius: 8,
-  },
-  confirmButtonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
 });

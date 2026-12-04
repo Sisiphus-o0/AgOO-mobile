@@ -111,10 +111,10 @@ export class MockAgooClient implements AgooApi {
     const siblings = this.findChildren(segments.slice(0, -1));
     const node = siblings?.find((n) => n.name === name);
     if (!node) throw new AgooError(`Fichier introuvable : ${path}`, { status: 404 });
+    await delay(500);
+    // Comme sur le vrai serveur : le fichier reste archivé, « rappel en
+    // cours », jusqu'à la prochaine synchronisation.
     node.unarchiveAsked = true;
-    await delay(1500); // simule le temps de rappel côté serveur
-    node.isOffline = false;
-    node.unarchiveAsked = false;
   }
 
   async moveFile(sourcePath: string, destinationFolder: string): Promise<void> {
@@ -149,6 +149,17 @@ export class MockAgooClient implements AgooApi {
 
   async synchronize(): Promise<void> {
     await delay(800); // simule une mise en file d'attente côté serveur
+    // Les fichiers dont le rappel était demandé redeviennent disponibles.
+    const visit = (nodes: MockNode[]) => {
+      for (const node of nodes) {
+        if (node.unarchiveAsked) {
+          node.isOffline = false;
+          node.unarchiveAsked = false;
+        }
+        if (node.children) visit(node.children);
+      }
+    };
+    visit(this.root);
   }
 
   async uploadFile(remotePath: string, localUri: string, override: boolean = false): Promise<void> {

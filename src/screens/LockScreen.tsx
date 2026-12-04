@@ -1,43 +1,64 @@
 import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React from 'react';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { colors, space, type } from '../theme';
+import Button from '../ui/Button';
 
 type Props = {
   busy: boolean;
   error?: string | null;
   onUnlock: () => void;
-  onUseAnotherAccount: () => void;
+  // Issue de secours : changer de compte (au démarrage) ou se déconnecter
+  // (verrouillage automatique en cours de session).
+  secondaryLabel?: string;
+  onSecondary: () => void;
 };
 
-export default function LockScreen({ busy, error, onUnlock, onUseAnotherAccount }: Props) {
+export default function LockScreen({
+  busy,
+  error,
+  onUnlock,
+  secondaryLabel = 'Utiliser un autre compte',
+  onSecondary,
+}: Props) {
+  const insets = useSafeAreaInsets();
   return (
-    <View style={styles.container}>
-      <Ionicons name="lock-closed" size={48} color="#374151" style={styles.icon} />
-      <Text style={styles.title}>agOO verrouillé</Text>
-      {error && <Text style={styles.error}>{error}</Text>}
-      <TouchableOpacity style={styles.button} onPress={onUnlock} disabled={busy}>
-        {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Déverrouiller</Text>}
-      </TouchableOpacity>
-      <TouchableOpacity onPress={onUseAnotherAccount} disabled={busy}>
-        <Text style={styles.link}>Utiliser un autre compte</Text>
-      </TouchableOpacity>
+    <View style={[styles.screen, { paddingTop: insets.top, paddingBottom: insets.bottom + space.xl }]}>
+      <View style={styles.center}>
+        <View style={styles.badge}>
+          <Ionicons name="lock-closed" size={32} color={colors.petrol} />
+        </View>
+        <Text style={[type.heading, styles.text]} accessibilityRole="header">
+          agOO est verrouillé
+        </Text>
+        <Text style={[type.body, styles.text, styles.muted]}>
+          Déverrouille avec ton empreinte ou ton visage pour retrouver tes fichiers.
+        </Text>
+        {error && <Text style={[type.body, styles.text, styles.error]}>{error}</Text>}
+      </View>
+      <View style={styles.actions}>
+        <Button label="Déverrouiller" icon="finger-print" onPress={onUnlock} loading={busy} />
+        <Button label={secondaryLabel} variant="quiet" onPress={onSecondary} disabled={busy} />
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  icon: { marginBottom: 16 },
-  title: { fontSize: 20, fontWeight: '700', marginBottom: 24 },
-  error: { color: '#dc2626', marginBottom: 16, textAlign: 'center' },
-  button: {
-    backgroundColor: '#2563eb',
-    borderRadius: 8,
-    paddingVertical: 14,
-    paddingHorizontal: 32,
+  screen: { flex: 1, backgroundColor: colors.mist, paddingHorizontal: space.xl },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.sm },
+  badge: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: colors.petrolTint,
     alignItems: 'center',
-    marginBottom: 16,
+    justifyContent: 'center',
+    marginBottom: space.md,
   },
-  buttonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  link: { color: '#2563eb' },
+  text: { textAlign: 'center', maxWidth: 320 },
+  muted: { color: colors.muted },
+  error: { color: colors.danger, marginTop: space.sm },
+  actions: { gap: space.xs },
 });

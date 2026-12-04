@@ -22,8 +22,9 @@ Parcourir ses fichiers, envoyer, télécharger, rappeler depuis l'archive — de
 ## Fonctionnalités
 
 - **Connexion simple** — un seul champ pour le lien personnel reçu (`https://agoo.saitis.net/<identifiant>`), plus identifiant et mot de passe.
-- **Déverrouillage biométrique** — identifiants chiffrés dans le trousseau de l'appareil (SecureStore), protégeables par empreinte / visage.
-- **Navigation** dans l'arborescence, tri dossiers d'abord, tirer pour rafraîchir, bouton retour Android pour remonter d'un dossier.
+- **Verrouillage par empreinte / visage** — identifiants chiffrés dans le trousseau de l'appareil (SecureStore). Si l'option est activée, l'app se verrouille à l'ouverture, après 1 min en arrière-plan et après 5 min sans activité (voir [Verrouillage](#verrouillage)).
+- **Navigation** dans l'arborescence, tri dossiers d'abord, tirer pour rafraîchir, bouton retour Android pour remonter d'un dossier. L'état de chaque fichier se lit d'un coup d'œil : disponible, **Archivé** (sur bande) ou **Rappel en cours**.
+- **Menu d'un fichier** en feuille d'actions (bas de l'écran), identique sur iOS et Android.
 - **Envoi** de fichiers (protocole TUS), avec proposition de remplacement si le fichier existe déjà. Le contenu est envoyé nativement depuis le fichier : pas de limite de durée, pas de copie en mémoire.
 - **Téléchargement** puis partage via la feuille de partage native.
 - **Rappel depuis l'archive** des fichiers hors ligne (bande).
@@ -49,7 +50,8 @@ npm start          # puis scanner le QR code avec Expo Go
 | `npm run android`   | Ouvre sur un appareil / émulateur Android |
 | `npm run ios`       | Ouvre sur un simulateur iOS          |
 | `npm run typecheck` | Vérification TypeScript (app et tests) |
-| `npm run test:client` | Tests du client API (`node:test`, sans serveur ni téléphone) |
+| `npm test`          | Tous les tests (`node:test`, sans serveur ni téléphone) |
+| `npm run test:client` | Tests du client API seuls |
 
 Pour vérifier que l'app se construit (bundles JavaScript iOS et Android) sans téléphone ni émulateur :
 
@@ -59,24 +61,59 @@ npx expo export --platform ios --platform android --output-dir /tmp/agoo-export
 
 Cette commande ne compile pas le code natif. La compilation complète demande le SDK Android (`npx expo run:android`) ou macOS avec Xcode (`npx expo run:ios`), ou un build EAS.
 
-> Pas de compte agOO ? Appuie sur **« Voir une démo (sans serveur) »** sur l'écran de connexion.
+> Pas de compte agOO ? Appuie sur **« Essayer la démo, sans compte »** sur l'écran de connexion.
+
+## Interface
+
+Une seule couleur d'action (bleu pétrole), du texte sombre sur fond clair, une seule police ([IBM Plex Sans](https://github.com/IBM/plex), trois graisses, chargée avec `expo-font`). La couleur forte est réservée à l'état des fichiers : neutre quand le fichier est disponible, indigo quand il est **archivé** sur bande, ambre pendant le **rappel**.
+
+- **Explorateur** : le nom du dossier en grand titre, le dossier parent en bouton retour, la liste des fichiers, et un bouton **Envoyer** toujours au même endroit (bas à droite). Les actions longues (envoi, téléchargement, synchronisation) et leur confirmation s'affichent dans un bandeau en bas de l'écran, sans bloquer la navigation.
+- **Menu d'un fichier** et **menu général** (⋯ : synchroniser, se déconnecter) en feuille d'actions. Elles remplacent les menus faits avec `Alert.alert` : sur Android, une alerte n'affiche que 3 boutons et ignorait les suivants (le menu d'un fichier en a 4 : « Annuler » disparaissait et le menu ne pouvait plus être fermé sans choisir une action). La feuille se ferme avec « Annuler », en touchant à côté ou avec le bouton retour.
+- Les confirmations à deux choix (supprimer, remplacer un fichier existant) restent des alertes natives.
+
+Thème (couleurs, typographie, espacements) : `src/theme.ts`. Composants : `src/ui/`.
+
+## Verrouillage
+
+Actif uniquement si **« Verrouiller avec l'empreinte ou le visage »** est coché à la connexion (les identifiants sont alors protégés par la biométrie de l'appareil). L'app demande l'empreinte ou le visage :
+
+- à l'ouverture ;
+- au retour au premier plan après **1 min** en arrière-plan (un aller-retour rapide, vers le sélecteur de fichiers ou la feuille de partage, ne verrouille pas) ;
+- après **5 min** sans toucher l'écran.
+
+L'écran verrouillé recouvre l'app sans la fermer : le dossier ouvert et un envoi en cours sont conservés. Il propose aussi « Se déconnecter ». Quand l'app passe en arrière-plan, son contenu est masqué pour l'aperçu du sélecteur d'apps.
+
+Délais : `src/lockPolicy.ts` (testés dans `test/lock.test.ts`). Déverrouillage : relecture des identifiants protégés (`verifyBiometricUnlock()`, `src/storage.ts`), sans dépendance supplémentaire.
+
+Limites : le masquage dans le sélecteur d'apps est fait au mieux (sur Android, la capture peut être prise avant le masquage ; seul `FLAG_SECURE`, qui bloque aussi les captures d'écran, le garantit). Les menus ouverts sont fermés au verrouillage, mais une alerte native déjà affichée (confirmation de suppression...) peut rester visible au-dessus.
 
 ## Architecture
 
 ```
-App.tsx                      Machine à états : checking → locked/connecting → settings → browser
+App.tsx                      Machine à états (checking → locked/connecting → settings → browser), polices, verrouillage
 src/
 ├── agoo.ts                  Client REST agOO (AgooClient) + interface AgooApi (sans dépendance native)
 ├── files.ts                 Transferts natifs (expo-file-system) et nettoyage des fichiers temporaires
 ├── mockClient.ts            Client de démonstration en mémoire (MockAgooClient)
 ├── storage.ts               Persistance SecureStore + option biométrique
+├── lockPolicy.ts            Règles du verrouillage automatique (délais)
+├── autoLock.ts              Hook useAutoLock : arrière-plan et inactivité
+├── theme.ts                 Couleurs, typographie, espacements
+├── ui/
+│   ├── ActionSheet.tsx      Feuille d'actions (menus)
+│   ├── Button.tsx           Boutons (principal, secondaire, discret)
+│   ├── FileRow.tsx          Ligne de fichier, vignette et état (archivé, rappel en cours)
+│   ├── FolderHeader.tsx     En-tête de dossier (retour, titre)
+│   ├── States.tsx           Dossier vide, erreur, bandeau d'action
+│   └── TextField.tsx        Champ de saisie avec libellé
 └── screens/
     ├── SettingsScreen.tsx   Connexion
-    ├── LockScreen.tsx       Déverrouillage biométrique annulé / échoué
+    ├── LockScreen.tsx       App verrouillée (ouverture ou en cours de session)
     ├── BrowserScreen.tsx    Explorateur de fichiers et actions
     └── FolderPickerModal.tsx  Choix du dossier de destination
 test/
-└── agoo.test.ts             Tests du client API (faux serveur, faux transferts)
+├── agoo.test.ts             Tests du client API (faux serveur, faux transferts)
+└── lock.test.ts             Tests des règles de verrouillage
 ```
 
 L'UI ne dépend que de l'interface `AgooApi` : le vrai client et le client de démo sont interchangeables.
@@ -109,6 +146,7 @@ Le client est un portage TypeScript du client Python de référence [`saitis-net
 - Seules les URL **HTTPS** sont acceptées.
 - Les identifiants ne quittent jamais l'appareil, hormis vers le serveur agOO configuré.
 - Stockage via `expo-secure-store` (Keychain iOS / Keystore Android), optionnellement verrouillé par biométrie. Un échec d'enregistrement (empreinte annulée...) est affiché à l'écran.
+- Verrouillage automatique (arrière-plan, inactivité) et contenu masqué dans le sélecteur d'apps quand le verrouillage est activé (voir [Verrouillage](#verrouillage)).
 - Les noms de fichiers reçus du serveur sont assainis : un téléchargement ne peut pas écrire en dehors de son dossier dans le cache.
 - Fichiers temporaires nettoyés : la copie d'un fichier envoyé est supprimée après l'envoi ; les téléchargements (dossier `agoo-downloads` du cache) sont effacés avant le téléchargement suivant, à la déconnexion et au démarrage.
 - Permissions Android réduites au strict nécessaire (Internet et biométrie) ; message Face ID en français.
@@ -123,7 +161,7 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 - [ ] Éviter de conserver le mot de passe en clair dans SecureStore (privilégier un jeton de rafraîchissement si le serveur le permet).
 - [ ] Épinglage de certificat (certificate pinning) pour se prémunir des attaques de type man-in-the-middle.
 - [x] Nettoyage des fichiers téléchargés dans le cache (au téléchargement suivant, à la déconnexion et au démarrage).
-- [ ] Verrouillage automatique de l'app en arrière-plan / après inactivité.
+- [x] Verrouillage automatique de l'app en arrière-plan / après inactivité.
 - [ ] Revue des messages d'erreur (ne pas exposer d'URL ni de détails internes).
 
 ### Utilisabilité
@@ -132,7 +170,8 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 - [ ] Validation du déplacement de fichiers sur un vrai serveur.
 - [ ] Affichage de l'espace utilisé (`getUsage()` existe déjà côté client).
 - [ ] Création de dossiers, renommage, envoi multiple.
-- [ ] Gestion du mode sombre et polissage de l'interface.
+- [x] Refonte de l'interface (thème, feuilles d'actions, états des fichiers).
+- [ ] Mode sombre.
 
 ### Optimisation du code
 
@@ -145,7 +184,7 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 
 ### Publication
 
-- [x] Tests automatisés du client API (`npm run test:client`).
+- [x] Tests automatisés du client API et des règles de verrouillage (`npm test`).
 - [ ] Tests automatisés du stockage et des écrans.
 - [ ] Icônes, écran de démarrage et identifiants d'application définitifs.
 - [ ] Builds de production via EAS, politique de confidentialité, fiches App Store / Play Store.

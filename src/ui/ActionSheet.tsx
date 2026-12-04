@@ -1,0 +1,184 @@
+import { Ionicons } from '@react-native-vector-icons/ionicons';
+import React, { useEffect, useRef, type ReactNode } from 'react';
+import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { colors, fonts, radius, space, TOUCH, type } from '../theme';
+import type { IconName } from './Button';
+
+export type SheetAction = {
+  label: string;
+  icon: IconName;
+  onPress: () => void;
+  destructive?: boolean;
+  hint?: string;
+};
+
+type Props = {
+  visible: boolean;
+  title?: string;
+  subtitle?: string;
+  leading?: ReactNode;
+  actions: SheetAction[];
+  onClose: () => void;
+};
+
+// Feuille d'actions affichée en bas de l'écran. Remplace les menus faits
+// avec Alert.alert : sur Android, une alerte n'affiche que 3 boutons au
+// plus et ignore les suivants (le menu d'un fichier en a 4, « Annuler »
+// disparaissait et le menu ne pouvait plus être fermé sans choisir une
+// action). Ici : autant d'actions que nécessaire, un bouton Annuler, et
+// fermeture en touchant à côté ou avec le bouton retour Android.
+//
+// Le composant doit rester monté (visible=false pour le fermer) : l'action
+// choisie n'est lancée qu'une fois la feuille fermée, car sur iOS une
+// alerte, un sélecteur ou une feuille de partage présentés pendant la
+// fermeture d'une Modal ne s'affichent pas.
+export default function ActionSheet({ visible, title, subtitle, leading, actions, onClose }: Props) {
+  const pending = useRef<(() => void) | null>(null);
+
+  const runPending = () => {
+    const action = pending.current;
+    pending.current = null;
+    action?.();
+  };
+
+  useEffect(() => {
+    // Sur iOS, on attend onDismiss (fin de l'animation de fermeture).
+    if (!visible && Platform.OS !== 'ios') runPending();
+  }, [visible]);
+
+  function choose(action: SheetAction) {
+    pending.current = action.onPress;
+    onClose();
+  }
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      statusBarTranslucent
+      navigationBarTranslucent
+      onRequestClose={onClose}
+      onDismiss={runPending}
+    >
+      <SafeAreaProvider>
+        <Sheet title={title} subtitle={subtitle} leading={leading} actions={actions} onClose={onClose} onChoose={choose} />
+      </SafeAreaProvider>
+    </Modal>
+  );
+}
+
+function Sheet({
+  title,
+  subtitle,
+  leading,
+  actions,
+  onClose,
+  onChoose,
+}: Omit<Props, 'visible'> & { onChoose: (a: SheetAction) => void }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={styles.root}>
+      <Pressable
+        style={StyleSheet.absoluteFill}
+        onPress={onClose}
+        accessibilityRole="button"
+        accessibilityLabel="Fermer"
+      />
+      <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, space.lg) }]}>
+        <View style={styles.grabber} />
+        {(title || leading) && (
+          <View style={styles.header}>
+            {leading}
+            <View style={styles.headerText}>
+              {title && (
+                <Text style={type.bodyMedium} numberOfLines={2}>
+                  {title}
+                </Text>
+              )}
+              {subtitle && <Text style={type.meta}>{subtitle}</Text>}
+            </View>
+          </View>
+        )}
+        <View style={styles.actions}>
+          {actions.map((action) => {
+            const tint = action.destructive ? colors.danger : colors.ink;
+            return (
+              <Pressable
+                key={action.label}
+                accessibilityRole="button"
+                onPress={() => onChoose(action)}
+                style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
+              >
+                <Ionicons name={action.icon} size={22} color={action.destructive ? colors.danger : colors.petrol} />
+                <View style={styles.actionText}>
+                  <Text style={[styles.actionLabel, { color: tint }]}>{action.label}</Text>
+                  {action.hint && <Text style={type.meta}>{action.hint}</Text>}
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onClose}
+          style={({ pressed }) => [styles.cancel, pressed && styles.actionPressed]}
+        >
+          <Text style={styles.cancelLabel}>Annuler</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
+  sheet: {
+    backgroundColor: colors.paper,
+    borderTopLeftRadius: radius.sheet,
+    borderTopRightRadius: radius.sheet,
+    paddingHorizontal: space.sm,
+    paddingTop: space.sm,
+  },
+  grabber: {
+    alignSelf: 'center',
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.line,
+    marginBottom: space.sm,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    paddingHorizontal: space.md,
+    paddingVertical: space.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.line,
+    marginBottom: space.xs,
+  },
+  headerText: { flex: 1, gap: 2 },
+  actions: { paddingVertical: space.xs },
+  action: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.lg,
+    minHeight: TOUCH + 8,
+    paddingHorizontal: space.md,
+    borderRadius: radius.field,
+  },
+  actionPressed: { backgroundColor: colors.mist },
+  actionText: { flex: 1, paddingVertical: space.sm },
+  actionLabel: { fontFamily: fonts.medium, fontSize: 16, lineHeight: 22 },
+  cancel: {
+    minHeight: TOUCH + 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.field,
+    marginTop: space.xs,
+    backgroundColor: colors.mist,
+  },
+  cancelLabel: { fontFamily: fonts.semibold, fontSize: 16, color: colors.ink },
+});

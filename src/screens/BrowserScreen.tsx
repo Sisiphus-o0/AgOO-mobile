@@ -7,15 +7,14 @@ import {
   Alert,
   BackHandler,
   FlatList,
+  Pressable,
   RefreshControl,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  formatBytes,
   isSessionExpiredError,
   isUploadConflictError,
   joinPath,
@@ -23,12 +22,22 @@ import {
   type ResourceItem,
 } from '../agoo';
 import { discardPickedFile } from '../files';
+import { colors, fonts, radius, space, TOUCH } from '../theme';
+import ActionSheet, { type SheetAction } from '../ui/ActionSheet';
+import FileRow, { describeFile, fileState, FileTile } from '../ui/FileRow';
+import FolderHeader, { HeaderIconButton, parentPath } from '../ui/FolderHeader';
+import { EmptyState, ErrorNotice, Tag, TransferBar } from '../ui/States';
 import FolderPickerModal from './FolderPickerModal';
 
 type Props = {
   client: AgooApi;
   onLogout: () => void;
   isDemo?: boolean;
+  // Compte connecté, affiché en tête du menu.
+  account?: { name: string; detail?: string };
+  // App verrouillée : l'écran de verrouillage recouvre l'explorateur, mais
+  // pas les fenêtres modales, qu'il faut donc fermer.
+  locked?: boolean;
 };
 
 function errorMessage(e: any): string {
@@ -42,11 +51,10 @@ function showError(e: unknown) {
   Alert.alert('Erreur', errorMessage(e));
 }
 
-function parentPath(path: string): string {
-  return path.split('/').slice(0, -1).join('/');
-}
+// Durée d'affichage d'une confirmation (« Envoyé », « Rappel demandé »...).
+const DONE_NOTICE_MS = 4000;
 
-export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
+export default function BrowserScreen({ client, onLogout, isDemo, account, locked = false }: Props) {
   const insets = useSafeAreaInsets();
   const [path, setPath] = useState('');
   const [items, setItems] = useState<ResourceItem[]>([]);
@@ -55,7 +63,16 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
   const [busyName, setBusyName] = useState<string | null>(null);
   const [uploadingName, setUploadingName] = useState<string | null>(null);
   const [movingItem, setMovingItem] = useState<ResourceItem | null>(null);
-  const [syncing, setSyncing] = useState(false);
+  // Action longue en cours (bandeau du bas) et confirmation qui suit.
+  const [activity, setActivity] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+
+  // Feuilles d'actions : elles restent montées et l'on bascule `visible`
+  // (voir ActionSheet). Le fichier ciblé est gardé à part pour que le
+  // contenu ne disparaisse pas pendant l'animation de fermeture.
+  const [sheetItem, setSheetItem] = useState<ResourceItem | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   // Dossier affiché et numéro du dernier chargement lancé : une réponse
   // qui arrive pour un autre dossier (navigation rapide) ou après un
@@ -106,7 +123,8 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
   }, [load]);
 
   // Bouton retour Android : remonte d'un dossier ; à la racine, le
-  // comportement par défaut (quitter l'app) s'applique.
+  // comportement par défaut (quitter l'app) s'applique. Les feuilles
+  // d'actions et le sélecteur de dossier gèrent eux-mêmes le retour.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (pathRef.current === '') return false;
@@ -116,52 +134,74 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
     return () => sub.remove();
   }, [navigate]);
 
+  useEffect(() => {
+    if (!locked) return;
+    setSheetOpen(false);
+    setMenuOpen(false);
+    setMovingItem(null);
+  }, [locked]);
+
+  useEffect(() => {
+    if (!done) return;
+    const timer = setTimeout(() => setDone(null), DONE_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [done]);
+
+  function finish(message: string) {
+    setActivity(null);
+    setDone(message);
+  }
+
   function openItem(item: ResourceItem) {
     if (item.isDir) {
       navigate(item.path.replace(/^\/+/, ''));
       return;
     }
+    setSheetItem(item);
+    setSheetOpen(true);
+  }
 
-    const options: string[] = [];
-    const actions: Array<() => void> = [];
-
-    if (item.isOffline) {
-      options.push('Demander le rappel depuis l\'archive');
-      actions.push(() => requestUnarchive(item));
-    } else {
-      options.push('Télécharger');
-      actions.push(() => downloadItem(item));
+  function fileActions(item: ResourceItem | null): SheetAction[] {
+    if (!item) return [];
+    const state = fileState(item);
+    const actions: SheetAction[] = [];
+    if (state === 'online') {
+      actions.push({ label: 'Télécharger et partager', icon: 'share-outline', onPress: () => downloadItem(item) });
+    } else if (state === 'archived') {
+      actions.push({
+        label: "Rappeler depuis l'archive",
+        icon: 'arrow-undo-outline',
+        hint: 'Il sera de nouveau téléchargeable après la prochaine synchronisation.',
+        onPress: () => requestUnarchive(item),
+      });
     }
-    options.push('Déplacer vers… (expérimental)');
-    actions.push(() => setMovingItem(item));
-    options.push('Supprimer');
-    actions.push(() => confirmDelete(item));
-    options.push('Annuler');
-    actions.push(() => {});
-
-    Alert.alert(item.name, item.isOffline ? 'Fichier archivé (hors ligne)' : formatBytes(item.size), [
-      ...options.map((text, i) => ({
-        text,
-        style: text === 'Supprimer' ? ('destructive' as const) : undefined,
-        onPress: actions[i],
-      })),
-    ]);
+    actions.push({
+      label: 'Déplacer vers un autre dossier',
+      icon: 'folder-open-outline',
+      hint: "Expérimental : le fichier d'origine peut rester en place.",
+      onPress: () => setMovingItem(item),
+    });
+    actions.push({ label: 'Supprimer', icon: 'trash-outline', destructive: true, onPress: () => confirmDelete(item) });
+    return actions;
   }
 
   async function downloadItem(item: ResourceItem) {
     setBusyName(item.name);
+    setActivity(`Téléchargement de « ${item.name} »…`);
     try {
       // Le fichier reste dans le cache de l'app jusqu'au prochain
       // téléchargement, à la déconnexion ou au prochain démarrage : le
       // supprimer dès la fermeture de la feuille de partage casserait les
       // apps qui le lisent en différé (Android).
       const file = await client.downloadFile(item.path, item.name);
+      setActivity(null);
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(file.uri);
       } else {
         Alert.alert('Téléchargé', `Fichier enregistré : ${file.uri}`);
       }
     } catch (e: any) {
+      setActivity(null);
       showError(e);
     } finally {
       setBusyName(null);
@@ -183,6 +223,7 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
     setBusyName(item.name);
     try {
       await client.deleteFile(item.path);
+      setDone(`« ${item.name} » a été supprimé.`);
       await load();
     } catch (e: any) {
       showError(e);
@@ -195,10 +236,7 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
     setBusyName(item.name);
     try {
       await client.requestUnarchive(item.path);
-      Alert.alert(
-        'Rappel demandé',
-        "Le fichier sera de nouveau accessible après synchronisation côté serveur (peut prendre un moment)."
-      );
+      setDone(`Rappel demandé. « ${item.name} » sera disponible après la synchronisation.`);
       await load();
     } catch (e: any) {
       showError(e);
@@ -214,6 +252,7 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
     setBusyName(item.name);
     try {
       await client.moveFile(item.path, destinationFolder);
+      setDone(`« ${item.name} » a été déplacé.`);
       await load();
     } catch (e: any) {
       showError(e);
@@ -222,28 +261,16 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
     }
   }
 
-  function handleSync() {
-    Alert.alert(
-      'Synchroniser',
-      "Déclenche l'archivage des fichiers envoyés et la récupération des fichiers dont le rappel a été demandé. Le serveur t'avertira (email/Telegram) une fois terminé — pas besoin d'attendre ici.",
-      [
-        { text: 'Annuler', style: 'cancel' },
-        {
-          text: 'Synchroniser',
-          onPress: async () => {
-            setSyncing(true);
-            try {
-              await client.synchronize();
-              Alert.alert('Synchronisation demandée', 'Tu seras notifié une fois terminée.');
-            } catch (e: any) {
-              showError(e);
-            } finally {
-              setSyncing(false);
-            }
-          },
-        },
-      ]
-    );
+  async function handleSync() {
+    setActivity('Demande de synchronisation…');
+    try {
+      await client.synchronize();
+      finish('Synchronisation lancée. Le serveur te préviendra une fois terminée.');
+      await load();
+    } catch (e: any) {
+      setActivity(null);
+      showError(e);
+    }
   }
 
   // Envoi (ou remplacement) du fichier choisi, avec indicateur de
@@ -251,22 +278,29 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
   // supprimée dès que l'envoi est terminé, abandonné ou en échec.
   async function sendFile(name: string, remotePath: string, localUri: string, override: boolean) {
     setUploadingName(name);
+    setActivity(override ? `Remplacement de « ${name} »…` : `Envoi de « ${name} »…`);
     try {
       await client.uploadFile(remotePath, localUri, override);
       discardPickedFile(localUri);
-      Alert.alert('Envoyé', override ? `${name} a été remplacé.` : `${name} a été envoyé.`);
+      finish(override ? `« ${name} » a été remplacé.` : `« ${name} » a été envoyé.`);
       await load();
     } catch (e: any) {
+      setActivity(null);
       if (!override && isUploadConflictError(e)) {
         // On garde la copie temporaire le temps que l'utilisateur choisisse.
-        Alert.alert('Fichier existant', `${errorMessage(e)}\n\nRemplacer le fichier distant ?`, [
-          { text: 'Annuler', style: 'cancel', onPress: () => discardPickedFile(localUri) },
-          {
-            text: 'Remplacer',
-            style: 'destructive',
-            onPress: () => sendFile(name, remotePath, localUri, true),
-          },
-        ], { cancelable: true, onDismiss: () => discardPickedFile(localUri) });
+        Alert.alert(
+          'Ce fichier existe déjà',
+          `Un fichier « ${name} » est déjà dans ce dossier. Le remplacer par celui de ton téléphone ?`,
+          [
+            { text: 'Annuler', style: 'cancel', onPress: () => discardPickedFile(localUri) },
+            {
+              text: 'Remplacer',
+              style: 'destructive',
+              onPress: () => sendFile(name, remotePath, localUri, true),
+            },
+          ],
+          { cancelable: true, onDismiss: () => discardPickedFile(localUri) }
+        );
       } else {
         discardPickedFile(localUri);
         showError(e);
@@ -283,102 +317,106 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
     await sendFile(asset.name, joinPath(path, asset.name), asset.uri, false);
   }
 
-  const breadcrumb = path ? `/${path}` : '/ (racine)';
-  const uploading = uploadingName !== null;
+  const working = busyName !== null || uploadingName !== null || activity !== null;
+  const notice = activity ?? done;
+
+  const menuActions: SheetAction[] = [
+    {
+      label: 'Synchroniser maintenant',
+      icon: 'sync-outline',
+      hint: 'Archive les fichiers envoyés et récupère ceux dont le rappel est demandé.',
+      onPress: handleSync,
+    },
+    {
+      label: isDemo ? 'Quitter la démo' : 'Se déconnecter',
+      icon: 'log-out-outline',
+      hint: isDemo ? undefined : 'Tes identifiants seront effacés de cet appareil.',
+      onPress: onLogout,
+    },
+  ];
 
   return (
     <View style={styles.flex}>
-      <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
-        <TouchableOpacity onPress={onLogout}>
-          <Text style={styles.headerLink}>Déconnexion</Text>
-        </TouchableOpacity>
-        <Text style={styles.headerTitle} numberOfLines={1}>
-          {breadcrumb}
-        </Text>
-        <TouchableOpacity onPress={handleUpload} disabled={busyName !== null || uploading}>
-          <Text style={[styles.headerLink, (busyName !== null || uploading) && styles.disabled]}>
-            Envoyer
-          </Text>
-        </TouchableOpacity>
-      </View>
+      <FolderHeader
+        path={path}
+        onBack={() => navigate(parentPath(path))}
+        right={<HeaderIconButton icon="ellipsis-horizontal-circle-outline" label="Menu" onPress={() => setMenuOpen(true)} />}
+      >
+        {isDemo && <Tag text="Démo : fichiers fictifs, aucun serveur contacté" />}
+      </FolderHeader>
 
-      <TouchableOpacity style={styles.syncRow} onPress={handleSync} disabled={syncing}>
-        {syncing ? (
-          <ActivityIndicator size="small" />
-        ) : (
-          <View style={styles.syncContent}>
-            <Ionicons name="sync" size={16} color="#1d4ed8" />
-            <Text style={styles.syncText}>Synchroniser (archiver / récupérer)</Text>
-          </View>
-        )}
-      </TouchableOpacity>
-
-      {isDemo && (
-        <View style={styles.demoBanner}>
-          <Text style={styles.demoBannerText}>
-            Mode démo — données factices, aucun serveur contacté
-          </Text>
-        </View>
-      )}
-
-      {uploading && (
-        <View style={styles.uploadBanner}>
-          <ActivityIndicator size="small" color="#1d4ed8" />
-          <Text style={styles.uploadBannerText} numberOfLines={1}>
-            Envoi de « {uploadingName} »…
-          </Text>
-        </View>
-      )}
-
-      {path !== '' && (
-        <TouchableOpacity style={styles.backRow} onPress={() => navigate(parentPath(path))}>
-          <Text style={styles.backText}>.. (remonter)</Text>
-        </TouchableOpacity>
-      )}
-
-      {error && <Text style={styles.error}>{error}</Text>}
+      {error && <ErrorNotice message={error} onRetry={load} />}
 
       <FlatList
+        style={styles.flex}
         data={items}
         keyExtractor={(item) => item.path}
-        contentContainerStyle={{ paddingBottom: insets.bottom }}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
+        contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 96 }]}
+        refreshControl={
+          <RefreshControl
+            refreshing={loading && items.length > 0}
+            onRefresh={load}
+            tintColor={colors.petrol}
+            colors={[colors.petrol]}
+          />
+        }
+        ItemSeparatorComponent={Separator}
         ListEmptyComponent={
-          !loading && !error ? <Text style={styles.empty}>Dossier vide</Text> : null
+          error ? null : loading ? (
+            <ActivityIndicator style={styles.loader} color={colors.petrol} />
+          ) : (
+            <EmptyState
+              icon="folder-open-outline"
+              title="Ce dossier est vide"
+              text="Touche « Envoyer » pour y ajouter un fichier de ton téléphone."
+            />
+          )
         }
         renderItem={({ item }) => (
-          <TouchableOpacity
-            style={styles.row}
-            onPress={() => openItem(item)}
-            disabled={busyName === item.name}
-          >
-            <Ionicons
-              name={item.isDir ? 'folder' : item.isOffline ? 'archive' : 'document-outline'}
-              size={22}
-              color={item.isDir ? '#2563eb' : item.isOffline ? '#b45309' : '#6b7280'}
-              style={styles.rowIcon}
-            />
-            <View style={styles.rowInfo}>
-              <Text style={styles.rowName} numberOfLines={1}>
-                {item.name}
-              </Text>
-              {!item.isDir && (
-                <Text style={styles.rowMeta}>
-                  {formatBytes(item.size)}
-                  {item.isOffline ? ' · archivé' : ''}
-                </Text>
-              )}
-            </View>
-            {busyName === item.name && <ActivityIndicator />}
-          </TouchableOpacity>
+          <FileRow item={item} onPress={() => openItem(item)} busy={busyName === item.name} />
         )}
+      />
+
+      <View style={[styles.bottom, { bottom: insets.bottom + space.lg }]} pointerEvents="box-none">
+        {notice ? (
+          <TransferBar text={notice} done={activity === null} />
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Envoyer un fichier dans ce dossier"
+            onPress={handleUpload}
+            disabled={working}
+            style={({ pressed }) => [styles.fab, pressed && styles.fabPressed, working && styles.fabDisabled]}
+          >
+            <Ionicons name="cloud-upload-outline" size={22} color={colors.paper} />
+            <Text style={styles.fabLabel}>Envoyer</Text>
+          </Pressable>
+        )}
+      </View>
+
+      <ActionSheet
+        visible={sheetOpen}
+        title={sheetItem?.name}
+        subtitle={sheetItem ? describeFile(sheetItem) : undefined}
+        leading={sheetItem ? <FileTile item={sheetItem} size={44} /> : undefined}
+        actions={fileActions(sheetItem)}
+        onClose={() => setSheetOpen(false)}
+      />
+
+      <ActionSheet
+        visible={menuOpen}
+        title={account?.name}
+        subtitle={account?.detail}
+        leading={account ? <AccountBadge /> : undefined}
+        actions={menuActions}
+        onClose={() => setMenuOpen(false)}
       />
 
       {movingItem && (
         <FolderPickerModal
           visible
           client={client}
-          title={`Déplacer « ${movingItem.name} »`}
+          fileName={movingItem.name}
           initialPath={path}
           onCancel={() => setMovingItem(null)}
           onConfirm={confirmMove}
@@ -388,48 +426,48 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
   );
 }
 
+function Separator() {
+  return <View style={styles.separator} />;
+}
+
+function AccountBadge() {
+  return (
+    <View style={styles.accountBadge}>
+      <Ionicons name="person-outline" size={22} color={colors.petrol} />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: '#fff' },
-  header: {
+  flex: { flex: 1, backgroundColor: colors.mist },
+  listContent: { flexGrow: 1 },
+  // Le séparateur commence après la vignette, comme dans les listes natives.
+  separator: { height: StyleSheet.hairlineWidth, backgroundColor: colors.line, marginLeft: space.lg + 40 + space.md },
+  loader: { marginTop: 64 },
+  bottom: { position: 'absolute', left: space.lg, right: space.lg, alignItems: 'flex-end' },
+  fab: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingBottom: 12,
-    paddingHorizontal: 16,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#ddd',
+    gap: space.sm,
+    height: TOUCH + 12,
+    paddingHorizontal: space.xl,
+    borderRadius: radius.pill,
+    backgroundColor: colors.petrol,
+    shadowColor: colors.ink,
+    shadowOpacity: 0.22,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 5,
   },
-  headerTitle: { flex: 1, textAlign: 'center', fontWeight: '600' },
-  headerLink: { color: '#2563eb', fontSize: 14 },
-  disabled: { opacity: 0.4 },
-  backRow: { padding: 12, backgroundColor: '#f3f4f6' },
-  backText: { color: '#374151' },
-  syncRow: { paddingVertical: 10, alignItems: 'center', backgroundColor: '#eff6ff' },
-  syncContent: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  syncText: { color: '#1d4ed8', fontSize: 13, fontWeight: '500' },
-  demoBanner: { padding: 10, backgroundColor: '#fef3c7' },
-  demoBannerText: { color: '#92400e', fontSize: 12, textAlign: 'center' },
-  uploadBanner: {
-    flexDirection: 'row',
+  fabPressed: { backgroundColor: colors.petrolPressed },
+  fabDisabled: { opacity: 0.5 },
+  fabLabel: { fontFamily: fonts.semibold, fontSize: 16, color: colors.paper },
+  accountBadge: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.petrolTint,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    padding: 10,
-    backgroundColor: '#dbeafe',
   },
-  uploadBannerText: { color: '#1d4ed8', fontSize: 13, flexShrink: 1 },
-  error: { color: '#dc2626', padding: 12 },
-  empty: { textAlign: 'center', color: '#888', marginTop: 40 },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#eee',
-  },
-  rowIcon: { marginRight: 12 },
-  rowInfo: { flex: 1 },
-  rowName: { fontSize: 16 },
-  rowMeta: { fontSize: 12, color: '#888', marginTop: 2 },
 });
