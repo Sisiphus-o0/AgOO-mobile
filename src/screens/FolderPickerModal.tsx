@@ -1,3 +1,4 @@
+import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -100,7 +101,7 @@ export default function FolderPickerModal({
               style={styles.row}
               onPress={() => setPath(item.path.replace(/^\/+/, ''))}
             >
-              <Text style={styles.rowIcon}>📁</Text>
+              <Ionicons name="folder" size={22} color="#2563eb" style={styles.rowIcon} />
               <Text style={styles.rowName} numberOfLines={1}>
                 {item.name}
               </Text>
@@ -146,7 +147,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: '#eee',
   },
-  rowIcon: { fontSize: 20, marginRight: 12 },
+  rowIcon: { marginRight: 12 },
   rowName: { fontSize: 16, flex: 1 },
   confirmButton: {
     backgroundColor: '#2563eb',

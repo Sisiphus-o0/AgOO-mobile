@@ -1,3 +1,4 @@
+import { Ionicons } from '@react-native-vector-icons/ionicons';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Sharing from 'expo-sharing';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -224,7 +225,10 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
         {syncing ? (
           <ActivityIndicator size="small" />
         ) : (
-          <Text style={styles.syncText}>🔄 Synchroniser (archiver / récupérer)</Text>
+          <View style={styles.syncContent}>
+            <Ionicons name="sync" size={16} color="#1d4ed8" />
+            <Text style={styles.syncText}>Synchroniser (archiver / récupérer)</Text>
+          </View>
         )}
       </TouchableOpacity>
 
@@ -260,7 +264,12 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
             onPress={() => openItem(item)}
             disabled={busyName === item.name}
           >
-            <Text style={styles.rowIcon}>{item.isDir ? '📁' : item.isOffline ? '🗄️' : '📄'}</Text>
+            <Ionicons
+              name={item.isDir ? 'folder' : item.isOffline ? 'archive' : 'document-outline'}
+              size={22}
+              color={item.isDir ? '#2563eb' : item.isOffline ? '#b45309' : '#6b7280'}
+              style={styles.rowIcon}
+            />
             <View style={styles.rowInfo}>
               <Text style={styles.rowName} numberOfLines={1}>
                 {item.name}
@@ -308,6 +317,7 @@ const styles = StyleSheet.create({
   backRow: { padding: 12, backgroundColor: '#f3f4f6' },
   backText: { color: '#374151' },
   syncRow: { paddingVertical: 10, alignItems: 'center', backgroundColor: '#eff6ff' },
+  syncContent: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   syncText: { color: '#1d4ed8', fontSize: 13, fontWeight: '500' },
   demoBanner: { padding: 10, backgroundColor: '#fef3c7' },
   demoBannerText: { color: '#92400e', fontSize: 12, textAlign: 'center' },
@@ -321,7 +331,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: '#eee',
   },
-  rowIcon: { fontSize: 20, marginRight: 12 },
+  rowIcon: { marginRight: 12 },
   rowInfo: { flex: 1 },
   rowName: { fontSize: 16 },
   rowMeta: { fontSize: 12, color: '#888', marginTop: 2 },

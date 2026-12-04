@@ -15,7 +15,7 @@ Parcourir ses fichiers, envoyer, télécharger, rappeler depuis l'archive — de
 
 > [!WARNING]
 > **Projet en cours de développement — pas encore prêt pour le public.**
-> L'application fonctionne, mais elle demande encore du travail pour être réellement utilisable au quotidien, publiable sur les stores, et surtout **sécurisée**. Voir [État du projet](#état-du-projet).
+> L'application fonctionne, mais elle demande encore du travail pour être réellement utilisable au quotidien et publiable sur les stores, son code doit être optimisé, et surtout elle doit être **sécurisée**. Voir [État du projet](#état-du-projet).
 
 ---
 
@@ -111,6 +111,15 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 - [ ] Affichage de l'espace utilisé (`getUsage()` existe déjà côté client).
 - [ ] Création de dossiers, renommage, envoi multiple.
 - [ ] Gestion du mode sombre et polissage de l'interface.
+
+### Optimisation du code
+
+- [ ] Factoriser la gestion des erreurs et des états de chargement, aujourd'hui répétée dans chaque action de `BrowserScreen`.
+- [ ] Remplacer l'aiguillage d'écrans fait à la main dans `App.tsx` par une vraie navigation (Expo Router).
+- [ ] Ne plus détecter le conflit d'envoi en cherchant « existe déjà » dans le message d'erreur : utiliser un code d'erreur typé.
+- [ ] Éviter de charger le fichier entier en mémoire lors de l'envoi (lecture en flux / par morceaux).
+- [ ] Mettre en cache les listes de dossiers et limiter les rechargements complets.
+- [ ] Ajouter un linter et un formateur (ESLint, Prettier) et les faire tourner en intégration continue.
 
 ### Publication
 

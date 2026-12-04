@@ -1,3 +1,4 @@
+import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
@@ -11,7 +12,7 @@ type Props = {
 export default function LockScreen({ busy, error, onUnlock, onUseAnotherAccount }: Props) {
   return (
     <View style={styles.container}>
-      <Text style={styles.icon}>🔒</Text>
+      <Ionicons name="lock-closed" size={48} color="#374151" style={styles.icon} />
       <Text style={styles.title}>agOO verrouillé</Text>
       {error && <Text style={styles.error}>{error}</Text>}
       <TouchableOpacity style={styles.button} onPress={onUnlock} disabled={busy}>
@@ -26,7 +27,7 @@ export default function LockScreen({ busy, error, onUnlock, onUseAnotherAccount 
 
 const styles = StyleSheet.create({
   container: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  icon: { fontSize: 48, marginBottom: 16 },
+  icon: { marginBottom: 16 },
   title: { fontSize: 20, fontWeight: '700', marginBottom: 24 },
   error: { color: '#dc2626', marginBottom: 16, textAlign: 'center' },
   button: {
