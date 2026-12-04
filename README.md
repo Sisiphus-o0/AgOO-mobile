@@ -13,6 +13,10 @@ Parcourir ses fichiers, envoyer, télécharger, rappeler depuis l'archive — de
 
 </div>
 
+> [!WARNING]
+> **Projet en cours de développement — pas encore prêt pour le public.**
+> L'application fonctionne, mais elle demande encore du travail pour être réellement utilisable au quotidien, publiable sur les stores, et surtout **sécurisée**. Voir [🚧 État du projet](#-état-du-projet).
+
 ---
 
 ## ✨ Fonctionnalités
@@ -86,6 +90,33 @@ Le client est un portage TypeScript du client Python de référence [`saitis-net
 - Seules les URL **HTTPS** sont acceptées.
 - Les identifiants ne quittent jamais l'appareil, hormis vers le serveur agOO configuré.
 - Stockage via `expo-secure-store` (Keychain iOS / Keystore Android), optionnellement verrouillé par biométrie.
+
+## 🚧 État du projet
+
+L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste notamment :
+
+### Sécurité (prioritaire)
+
+- [ ] Audit de sécurité complet du client et du stockage des identifiants.
+- [ ] Éviter de conserver le mot de passe en clair dans SecureStore (privilégier un jeton de rafraîchissement si le serveur le permet).
+- [ ] Épinglage de certificat (certificate pinning) pour se prémunir des attaques de type man-in-the-middle.
+- [ ] Nettoyage des fichiers téléchargés dans le cache après partage.
+- [ ] Verrouillage automatique de l'app en arrière-plan / après inactivité.
+- [ ] Revue des messages d'erreur (ne pas exposer d'URL ni de détails internes).
+
+### Utilisabilité
+
+- [ ] Envoi par morceaux avec reprise sur coupure (TUS complet) et barre de progression.
+- [ ] Validation du déplacement de fichiers sur un vrai serveur.
+- [ ] Affichage de l'espace utilisé (`getUsage()` existe déjà côté client).
+- [ ] Création de dossiers, renommage, envoi multiple.
+- [ ] Gestion du mode sombre et polissage de l'interface.
+
+### Publication
+
+- [ ] Tests automatisés (client API, stockage, écrans).
+- [ ] Icônes, écran de démarrage et identifiants d'application définitifs.
+- [ ] Builds de production via EAS, politique de confidentialité, fiches App Store / Play Store.
 
 ## ⚠️ Limites connues
 
