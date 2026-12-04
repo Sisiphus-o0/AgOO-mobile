@@ -1,6 +1,6 @@
 // Fichiers locaux : transferts natifs (expo-file-system) pour le client
 // agOO, et nettoyage des fichiers temporaires de l'app.
-import { Directory, File, Paths, UploadType } from 'expo-file-system';
+import { Directory, File, FileMode, Paths, UploadType } from 'expo-file-system';
 import {
   AgooClient,
   httpStatusFromDownloadError,
@@ -15,6 +15,11 @@ const DOWNLOADS_DIR = 'agoo-downloads';
 // Dossier où expo-document-picker copie les fichiers choisis
 // (copyToCacheDirectory: true), sur iOS comme sur Android.
 const PICKER_CACHE_DIR = 'DocumentPicker';
+// Morceaux d'un envoi en cours (copie temporaire d'une partie du fichier).
+const CHUNKS_DIR = 'agoo-chunks';
+// Taille des blocs lus puis écrits pour préparer un morceau : la mémoire
+// utilisée reste faible quelle que soit la taille du morceau.
+const COPY_BLOCK_SIZE = 1024 * 1024;
 
 function stripTrailingSlashes(uri: string): string {
   return uri.replace(/\/+$/, '');
@@ -47,10 +52,63 @@ export function clearPickedFiles(): void {
   removeDirectory(new Directory(Paths.cache, PICKER_CACHE_DIR));
 }
 
-// Nettoyage complet des fichiers temporaires de l'app.
+function chunksDirectory(): Directory {
+  return new Directory(Paths.cache, CHUNKS_DIR);
+}
+
+// Nettoyage complet des fichiers temporaires de l'app. Les fichiers en
+// attente d'envoi n'en font pas partie : ils sont rangés à part (voir
+// transferQueue.ts) et supprimés une fois envoyés.
 export function clearTemporaryFiles(): void {
   clearDownloads();
   clearPickedFiles();
+  removeDirectory(chunksDirectory());
+}
+
+// Copie la partie [offset, offset + length) d'un fichier dans un fichier
+// temporaire, envoyé ensuite tel quel (un envoi natif lit un fichier
+// entier). Lecture par blocs : la mémoire utilisée reste faible.
+function writeChunk(source: File, offset: number, length: number): File {
+  const dir = chunksDirectory();
+  dir.create({ intermediates: true, idempotent: true });
+  const chunk = new File(dir, `chunk-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  chunk.create({ overwrite: true });
+  const input = source.open(FileMode.ReadOnly);
+  const output = chunk.open(FileMode.WriteOnly);
+  try {
+    input.offset = offset;
+    let remaining = length;
+    while (remaining > 0) {
+      const bytes = input.readBytes(Math.min(COPY_BLOCK_SIZE, remaining));
+      if (bytes.length === 0) throw new Error('fichier local plus court que prévu');
+      output.writeBytes(bytes);
+      remaining -= bytes.length;
+    }
+  } catch (e) {
+    deleteQuietly(chunk);
+    throw e;
+  } finally {
+    input.close();
+    output.close();
+  }
+  return chunk;
+}
+
+function deleteQuietly(file: File): void {
+  try {
+    if (file.exists) file.delete();
+  } catch {
+    // nettoyage au mieux
+  }
+}
+
+// En-tête de réponse, sans tenir compte de la casse (elle varie selon la
+// plateforme).
+function headerValue(headers: Record<string, string> | undefined, name: string): string | undefined {
+  if (!headers) return undefined;
+  const wanted = name.toLowerCase();
+  const key = Object.keys(headers).find((k) => k.toLowerCase() === wanted);
+  return key === undefined ? undefined : headers[key];
 }
 
 // Supprime la copie temporaire d'un fichier choisi pour l'envoi. Ne
@@ -92,13 +150,30 @@ export const nativeTransfer: FileTransfer = {
     return file.size;
   },
 
-  async upload(url, localUri, { method, headers }) {
-    const result = await new File(localUri).upload(url, {
-      httpMethod: method,
-      uploadType: UploadType.BINARY_CONTENT,
-      headers,
-    });
-    return { status: result.status };
+  // Sur iOS, l'envoi natif passe par une session d'arrière-plan (réglage
+  // par défaut d'expo-file-system) : le morceau en cours continue de
+  // partir quand l'app est mise en pause.
+  async upload(url, localUri, { offset, length, headers, onProgress, signal }) {
+    const source = new File(localUri);
+    // Fichier envoyé en un seul morceau : pas de copie.
+    const whole = offset === 0 && length === source.size;
+    const body = whole ? source : writeChunk(source, offset, length);
+    try {
+      const result = await body.upload(url, {
+        httpMethod: 'PATCH',
+        uploadType: UploadType.BINARY_CONTENT,
+        headers,
+        signal,
+        onProgress: onProgress ? (p) => onProgress(p.bytesSent) : undefined,
+      });
+      const reached = Number(headerValue(result.headers, 'Upload-Offset'));
+      return {
+        status: result.status,
+        uploadOffset: Number.isFinite(reached) ? reached : undefined,
+      };
+    } finally {
+      if (!whole) deleteQuietly(body);
+    }
   },
 
   async download(url, fileName, headers) {

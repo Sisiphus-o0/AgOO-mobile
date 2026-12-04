@@ -8,6 +8,7 @@ import {
   AgooClient,
   AgooError,
   httpStatusFromDownloadError,
+  isCancelledError,
   isSessionExpiredError,
   isUploadConflictError,
   RELOGIN_FAILED_MESSAGE,
@@ -42,10 +43,21 @@ function sleep(ms: number): Promise<void> {
 // Faux serveur : `handler` reçoit chaque requête fetch (dans l'ordre).
 function setup(
   handler: Handler,
-  opts: { transfer?: Partial<FileTransfer>; requestTimeoutMs?: number } = {}
+  opts: {
+    transfer?: Partial<FileTransfer>;
+    requestTimeoutMs?: number;
+    uploadChunkSize?: number;
+    uploadRetryDelaysMs?: number[];
+  } = {}
 ) {
   const calls: Call[] = [];
-  const transferCalls: Array<{ kind: string; url: string; headers: Record<string, string> }> = [];
+  const transferCalls: Array<{
+    kind: string;
+    url: string;
+    headers: Record<string, string>;
+    offset?: number;
+    length?: number;
+  }> = [];
   const expired: string[] = [];
 
   const fetch = async (url: string, init: RequestInit): Promise<Response> => {
@@ -79,7 +91,13 @@ function setup(
   const recorded: FileTransfer = {
     fileSize: (uri) => transfer.fileSize(uri),
     upload: (url, uri, o) => {
-      transferCalls.push({ kind: 'upload', url, headers: { ...o.headers } });
+      transferCalls.push({
+        kind: 'upload',
+        url,
+        headers: { ...o.headers },
+        offset: o.offset,
+        length: o.length,
+      });
       return transfer.upload(url, uri, o);
     },
     download: (url, name, headers) => {
@@ -96,6 +114,8 @@ function setup(
       onSessionExpired: (m) => expired.push(m),
       requestTimeoutMs: opts.requestTimeoutMs ?? 1_000,
       wakeWaitMs: 0,
+      uploadChunkSize: opts.uploadChunkSize,
+      uploadRetryDelaysMs: opts.uploadRetryDelaysMs ?? [0, 0, 0],
     }
   );
   return { client, calls, transferCalls, expired };
@@ -250,6 +270,7 @@ describe('envoi', () => {
       'Upload-Offset': '0',
       'X-Auth': 'T1',
     });
+    assert.equal(post.headers['Tus-Resumable'], '1.0.0');
   });
 
   it('un envoi plus long que le délai des requêtes n’est pas coupé (point 2)', async () => {
@@ -276,7 +297,7 @@ describe('envoi', () => {
     await assert.rejects(client.uploadFile('a.txt', 'file:///cache/a.txt'), (e) =>
       isUploadConflictError(e)
     );
-    await client.uploadFile('a.txt', 'file:///cache/a.txt', true);
+    await client.uploadFile('a.txt', 'file:///cache/a.txt', { override: true });
     assert.equal(calls.at(-1)?.url, `${ROOT}/api/tus/a.txt?override=true`);
   });
 
@@ -289,6 +310,221 @@ describe('envoi', () => {
       isSessionExpiredError(e)
     );
     assert.deepEqual(expired, [SESSION_EXPIRED_MESSAGE]);
+  });
+});
+
+// Réponse TUS à HEAD : position atteinte et taille annoncée.
+function tusHead(offset: number, length: number): Response {
+  return new Response(null, {
+    status: 200,
+    headers: { 'Upload-Offset': String(offset), 'Upload-Length': String(length) },
+  });
+}
+
+describe('envoi par morceaux avec reprise', () => {
+  const TUS = `${ROOT}/api/tus/Docs/video.mp4`;
+  const STAT = `${ROOT}/api/resources/Docs/video.mp4`;
+
+  it('découpe le fichier en morceaux envoyés à la suite (Upload-Offset)', async () => {
+    const progress: number[] = [];
+    let created = 0;
+    const { client, calls, transferCalls } = setup(withLogin(() => text('', 201)), {
+      uploadChunkSize: 10,
+      transfer: { fileSize: async () => 25 },
+    });
+    await client.login();
+    await client.uploadFile('Docs/video.mp4', 'file:///x', {
+      onCreated: () => (created += 1),
+      onProgress: (sent, total) => {
+        assert.equal(total, 25);
+        progress.push(sent);
+      },
+    });
+    assert.equal(created, 1);
+    assert.equal(calls.filter((c) => c.method === 'POST' && c.url.startsWith(TUS)).length, 1);
+    assert.deepEqual(
+      transferCalls.map((t) => [t.offset, t.length, t.headers['Upload-Offset']]),
+      [
+        [0, 10, '0'],
+        [10, 10, '10'],
+        [20, 5, '20'],
+      ]
+    );
+    assert.equal(progress.at(-1), 25);
+    assert.ok(progress.every((v, i) => i === 0 || v >= progress[i - 1]), 'progression croissante');
+  });
+
+  it('suit la position renvoyée par le serveur', async () => {
+    const { client, transferCalls } = setup(withLogin(() => text('', 201)), {
+      uploadChunkSize: 10,
+      transfer: {
+        fileSize: async () => 20,
+        // Le serveur n'a gardé que 7 octets du premier morceau.
+        upload: async (_u, _f, o) => ({ status: 204, uploadOffset: o.offset === 0 ? 7 : o.offset + o.length }),
+      },
+    });
+    await client.login();
+    await client.uploadFile('Docs/video.mp4', 'file:///x');
+    assert.deepEqual(
+      transferCalls.map((t) => [t.offset, t.length]),
+      [
+        [0, 10],
+        [7, 10],
+        [17, 3],
+      ]
+    );
+  });
+
+  it('coupure réseau : demande la position au serveur puis continue', async () => {
+    let attempts = 0;
+    const { client, calls, transferCalls } = setup(
+      withLogin((call) => (call.method === 'HEAD' ? tusHead(15, 25) : text('', 201))),
+      {
+        uploadChunkSize: 10,
+        transfer: {
+          fileSize: async () => 25,
+          upload: async () => {
+            attempts += 1;
+            if (attempts === 2) throw new Error('The network connection was lost.');
+            return { status: 204 };
+          },
+        },
+      }
+    );
+    await client.login();
+    await client.uploadFile('Docs/video.mp4', 'file:///x');
+    assert.equal(calls.filter((c) => c.method === 'HEAD').length, 1);
+    assert.deepEqual(
+      transferCalls.map((t) => t.offset),
+      [0, 10, 15]
+    );
+  });
+
+  it('envoi oublié par le serveur (instance redémarrée) : recommence en remplaçant', async () => {
+    let attempts = 0;
+    const { client, calls, transferCalls } = setup(
+      withLogin((call) => {
+        if (call.method === 'HEAD') return text('', 404);
+        if (call.method === 'GET' && call.url === STAT) return text('', 404);
+        return text('', 201);
+      }),
+      {
+        uploadChunkSize: 10,
+        transfer: {
+          fileSize: async () => 15,
+          upload: async () => {
+            attempts += 1;
+            return { status: attempts === 2 ? 404 : 204 };
+          },
+        },
+      }
+    );
+    await client.login();
+    await client.uploadFile('Docs/video.mp4', 'file:///x');
+    const posts = calls.filter((c) => c.method === 'POST' && c.url.startsWith(TUS)).map((c) => c.url);
+    assert.deepEqual(posts, [`${TUS}?override=false`, `${TUS}?override=true`]);
+    assert.deepEqual(
+      transferCalls.map((t) => t.offset),
+      [0, 10, 0, 10]
+    );
+  });
+
+  it('reprise au lancement : continue là où le serveur s’est arrêté, sans recréer', async () => {
+    const { client, calls, transferCalls } = setup(
+      withLogin((call) => (call.method === 'HEAD' ? tusHead(20, 25) : text('', 500))),
+      { uploadChunkSize: 10, transfer: { fileSize: async () => 25 } }
+    );
+    await client.login();
+    await client.uploadFile('Docs/video.mp4', 'file:///x', { resume: true });
+    assert.equal(calls.filter((c) => c.method === 'POST' && c.url.startsWith(TUS)).length, 0);
+    assert.deepEqual(
+      transferCalls.map((t) => [t.offset, t.length]),
+      [[20, 5]]
+    );
+  });
+
+  it('reprise au lancement : fichier déjà complet sur le serveur -> rien à renvoyer', async () => {
+    const { client, transferCalls } = setup(
+      withLogin((call) => {
+        if (call.method === 'HEAD') return text('', 404);
+        if (call.url === STAT) return json({ name: 'video.mp4', path: '/Docs/video.mp4', size: 25, isDir: false });
+        return text('', 500);
+      }),
+      { uploadChunkSize: 10, transfer: { fileSize: async () => 25 } }
+    );
+    await client.login();
+    let finalProgress = -1;
+    await client.uploadFile('Docs/video.mp4', 'file:///x', {
+      resume: true,
+      onProgress: (sent) => (finalProgress = sent),
+    });
+    assert.equal(transferCalls.length, 0);
+    assert.equal(finalProgress, 25);
+  });
+
+  it('reprise au lancement : envoi d’une autre taille ou incomplet perdu -> recommence', async () => {
+    const { client, calls, transferCalls } = setup(
+      withLogin((call) => {
+        if (call.method === 'HEAD') return tusHead(5, 999);
+        if (call.url === STAT) return json({ name: 'video.mp4', path: '/Docs/video.mp4', size: 5, isDir: false });
+        return text('', 201);
+      }),
+      { uploadChunkSize: 10, transfer: { fileSize: async () => 12 } }
+    );
+    await client.login();
+    await client.uploadFile('Docs/video.mp4', 'file:///x', { resume: true });
+    assert.deepEqual(
+      calls.filter((c) => c.method === 'POST' && c.url.startsWith(TUS)).map((c) => c.url),
+      [`${TUS}?override=true`]
+    );
+    assert.deepEqual(
+      transferCalls.map((t) => t.offset),
+      [0, 10]
+    );
+  });
+
+  it('abandonne après plusieurs échecs de suite, avec une erreur réseau', async () => {
+    const { client, transferCalls } = setup(
+      withLogin((call) => (call.method === 'HEAD' ? tusHead(0, 25) : text('', 201))),
+      {
+        uploadChunkSize: 10,
+        uploadRetryDelaysMs: [0, 0],
+        transfer: {
+          fileSize: async () => 25,
+          upload: async () => {
+            throw new Error('offline');
+          },
+        },
+      }
+    );
+    await client.login();
+    await assert.rejects(client.uploadFile('Docs/video.mp4', 'file:///x'), (e: any) => e.network === true);
+    assert.equal(transferCalls.length, 3); // 1 essai + 2 nouvelles tentatives
+  });
+
+  it('annulation : arrête l’envoi avec une erreur « annulé »', async () => {
+    const controller = new AbortController();
+    const { client, transferCalls } = setup(withLogin(() => text('', 201)), {
+      uploadChunkSize: 10,
+      transfer: {
+        fileSize: async () => 30,
+        upload: async (_u, _f, o) => {
+          if (o.offset === 10) {
+            controller.abort();
+            const err = new Error('aborted');
+            err.name = 'AbortError';
+            throw err;
+          }
+          return { status: 204 };
+        },
+      },
+    });
+    await client.login();
+    await assert.rejects(
+      client.uploadFile('Docs/video.mp4', 'file:///x', { signal: controller.signal }),
+      (e) => isCancelledError(e)
+    );
+    assert.equal(transferCalls.length, 2);
   });
 });
 

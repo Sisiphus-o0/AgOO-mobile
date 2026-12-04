@@ -46,6 +46,9 @@ export type LocalFile = { uri: string };
 // Résultat d'un transfert natif : le statut HTTP de la réponse. Une
 // erreur réseau (pas de réponse du tout) est signalée par une exception.
 export type TransferResult = { status: number };
+// Envoi d'un morceau : en plus du statut, la position atteinte côté
+// serveur (en-tête TUS Upload-Offset de la réponse), si elle est fournie.
+export type ChunkResult = { status: number; uploadOffset?: number };
 export type DownloadResult = { status: number; file?: LocalFile };
 
 // Accès aux fichiers locaux et transferts gérés nativement. Les
@@ -56,12 +59,20 @@ export type DownloadResult = { status: number; file?: LocalFile };
 export interface FileTransfer {
   // Taille réelle, en octets, du fichier local.
   fileSize(localUri: string): Promise<number>;
-  // Envoie le contenu brut du fichier comme corps de la requête.
+  // Envoie (PATCH) les octets [offset, offset + length) du fichier comme
+  // corps brut de la requête. onProgress reçoit le nombre d'octets de ce
+  // morceau déjà envoyés ; signal permet d'annuler (AbortError).
   upload(
     url: string,
     localUri: string,
-    opts: { method: 'PATCH'; headers: Record<string, string> }
-  ): Promise<TransferResult>;
+    opts: {
+      offset: number;
+      length: number;
+      headers: Record<string, string>;
+      onProgress?: (sent: number) => void;
+      signal?: AbortSignal;
+    }
+  ): Promise<ChunkResult>;
   // Télécharge `url` dans le cache de l'app sous le nom `fileName`
   // (assaini par l'implémentation, voir safeLocalFileName).
   download(
@@ -83,6 +94,24 @@ export type AgooClientOptions = {
   fetch?: FetchLike;
   requestTimeoutMs?: number;
   wakeWaitMs?: number;
+  uploadChunkSize?: number;
+  uploadRetryDelaysMs?: number[];
+};
+
+// Options d'un envoi de fichier (uploadFile).
+export type UploadOptions = {
+  // Remplacer le fichier distant s'il existe déjà.
+  override?: boolean;
+  // L'envoi a déjà été créé côté serveur lors d'une session précédente
+  // (coupure, app fermée) : on reprend là où le serveur s'est arrêté au
+  // lieu de recommencer.
+  resume?: boolean;
+  // Appelé dès que l'envoi existe côté serveur : à partir de là, il peut
+  // être repris avec resume.
+  onCreated?: () => void;
+  // Octets reçus par le serveur / taille totale.
+  onProgress?: (sent: number, total: number) => void;
+  signal?: AbortSignal;
 };
 
 function encodePath(path: string): string {
@@ -93,20 +122,54 @@ function encodePath(path: string): string {
     .join('/');
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    }
+    // Une annulation écourte l'attente (l'appelant vérifie ensuite).
+    signal?.addEventListener('abort', done, { once: true });
+  });
 }
 
 export class AgooError extends Error {
   status?: number;
   sessionExpired?: boolean;
+  // Pas de réponse du serveur (réseau coupé, délai dépassé).
+  network?: boolean;
+  // Annulé à la demande de l'utilisateur.
+  cancelled?: boolean;
 
-  constructor(message: string, opts: { status?: number; sessionExpired?: boolean } = {}) {
+  constructor(
+    message: string,
+    opts: { status?: number; sessionExpired?: boolean; network?: boolean; cancelled?: boolean } = {}
+  ) {
     super(message);
     this.name = 'AgooError';
     this.status = opts.status;
     this.sessionExpired = opts.sessionExpired;
+    this.network = opts.network;
+    this.cancelled = opts.cancelled;
   }
+}
+
+export function isCancelledError(e: unknown): boolean {
+  return e instanceof AgooError && e.cancelled === true;
+}
+
+// Erreur passagère pendant l'envoi d'un morceau, après laquelle on
+// redemande au serveur où il en est puis on continue : réseau coupé,
+// envoi inconnu du serveur (404, par exemple après un redémarrage de
+// l'instance), position différente de celle attendue (409), erreur
+// serveur (5xx).
+function isRecoverableChunkError(e: unknown): boolean {
+  if (!(e instanceof AgooError) || e.sessionExpired || e.cancelled) return false;
+  if (e.network) return true;
+  const status = e.status ?? 0;
+  return status === 404 || status === 409 || status >= 500;
 }
 
 // Vrai si l'erreur signale une session perdue : l'app a déjà renvoyé
@@ -122,6 +185,12 @@ export const RELOGIN_FAILED_MESSAGE =
 const REQUEST_TIMEOUT_MS = 60_000;
 const WAKE_WAIT_MS = 5_000;
 const MAX_ATTEMPTS = 4;
+// Taille d'un morceau d'envoi : celle qu'utilise par défaut l'interface
+// web de File Browser (sur laquelle repose agOO) pour ses envois TUS.
+export const UPLOAD_CHUNK_SIZE = 10 * 1024 * 1024;
+// Attentes avant chaque nouvel essai d'un morceau après une erreur
+// passagère (le nombre d'éléments est le nombre d'essais).
+const UPLOAD_RETRY_DELAYS_MS = [2_000, 5_000, 10_000, 20_000, 30_000];
 
 // Interface commune utilisée par l'UI (BrowserScreen, App) afin qu'un
 // client de démonstration (données factices, sans réseau) puisse se
@@ -133,7 +202,7 @@ export interface AgooApi {
   moveFile(sourcePath: string, destinationFolder: string): Promise<void>;
   synchronize(): Promise<void>;
   // La taille déclarée au serveur est toujours celle du fichier local.
-  uploadFile(remotePath: string, localUri: string, override?: boolean): Promise<void>;
+  uploadFile(remotePath: string, localUri: string, opts?: UploadOptions): Promise<void>;
   downloadFile(path: string, fileName: string): Promise<LocalFile>;
   logout(): void;
 }
@@ -150,6 +219,8 @@ export class AgooClient implements AgooApi {
   private readonly fetchImpl: FetchLike;
   private readonly requestTimeoutMs: number;
   private readonly wakeWaitMs: number;
+  private readonly uploadChunkSize: number;
+  private readonly uploadRetryDelaysMs: number[];
 
   constructor(cfg: AgooConfig, opts: AgooClientOptions) {
     if (!cfg.baseUrl.startsWith('https://')) {
@@ -161,6 +232,8 @@ export class AgooClient implements AgooApi {
     this.fetchImpl = opts.fetch ?? ((url, init) => fetch(url, init));
     this.requestTimeoutMs = opts.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
     this.wakeWaitMs = opts.wakeWaitMs ?? WAKE_WAIT_MS;
+    this.uploadChunkSize = opts.uploadChunkSize ?? UPLOAD_CHUNK_SIZE;
+    this.uploadRetryDelaysMs = opts.uploadRetryDelaysMs ?? UPLOAD_RETRY_DELAYS_MS;
   }
 
   private rootUrl(): string {
@@ -214,7 +287,7 @@ export class AgooClient implements AgooApi {
   private async withRetries<T>(
     url: string,
     send: (headers: Record<string, string>) => Promise<Attempt<T>>,
-    opts: { headers?: Record<string, string>; isLogin?: boolean } = {}
+    opts: { headers?: Record<string, string>; isLogin?: boolean; signal?: AbortSignal } = {}
   ): Promise<T> {
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       const headers: Record<string, string> = { ...(opts.headers || {}) };
@@ -225,10 +298,13 @@ export class AgooClient implements AgooApi {
         result = await send(headers);
       } catch (e: any) {
         if (e instanceof AgooError) throw e;
-        if (e?.name === 'AbortError') {
-          throw new AgooError(`${url} : délai d'attente dépassé`);
+        if (opts.signal?.aborted) {
+          throw new AgooError('Envoi annulé', { cancelled: true });
         }
-        throw new AgooError(`${url} : connexion impossible (${e?.message ?? e})`);
+        if (e?.name === 'AbortError') {
+          throw new AgooError(`${url} : délai d'attente dépassé`, { network: true });
+        }
+        throw new AgooError(`${url} : connexion impossible (${e?.message ?? e})`, { network: true });
       }
 
       const { status } = result;
@@ -442,30 +518,120 @@ export class AgooClient implements AgooApi {
     await this.request('PATCH', `api/resources/${encodePath(sourcePath)}?${qs}`);
   }
 
-  // Upload TUS : création (POST) puis envoi du contenu en un seul PATCH,
-  // sans reprise sur coupure. Le contenu est envoyé nativement depuis le
-  // fichier (pas de copie en mémoire, pas de délai global de 60 s).
-  async uploadFile(
-    remotePath: string,
-    localUri: string,
-    override: boolean = false
-  ): Promise<void> {
+  // Envoi TUS par morceaux, avec reprise.
+  //
+  //  1. Création (POST, Upload-Length = taille réelle du fichier local),
+  //     sauf en reprise (resume) : on demande alors au serveur où il en est.
+  //  2. Envoi du contenu par morceaux de UPLOAD_CHUNK_SIZE (PATCH avec
+  //     Upload-Offset), lus nativement depuis le fichier.
+  //  3. Après une erreur passagère (réseau coupé, serveur redémarré...),
+  //     on demande au serveur la position atteinte (HEAD) et on continue à
+  //     partir de là, jusqu'à UPLOAD_RETRY_DELAYS_MS.length essais de
+  //     suite. Si le serveur ne connaît plus l'envoi (instance redémarrée
+  //     après une mise en veille), il est recommencé : le fichier distant
+  //     incomplet est le nôtre, il est remplacé.
+  async uploadFile(remotePath: string, localUri: string, opts: UploadOptions = {}): Promise<void> {
     this.ensureAuth();
     const tusPath = `api/tus/${encodePath(remotePath)}`;
+    const { signal } = opts;
 
     // Taille réelle du fichier local, et non celle annoncée par le
     // sélecteur de documents (pas toujours fiable) : le serveur refuse ou
     // tronque un envoi dont la longueur ne correspond pas à Upload-Length.
-    let fileSize: number;
+    let size: number;
     try {
-      fileSize = await this.transfer.fileSize(localUri);
+      size = await this.transfer.fileSize(localUri);
     } catch (e: any) {
       throw new AgooError(`Fichier local illisible (${e?.message ?? e})`);
     }
 
+    const checkCancelled = () => {
+      if (signal?.aborted) throw new AgooError('Envoi annulé', { cancelled: true });
+    };
+
+    let offset = 0;
+    if (opts.resume) {
+      const state = await this.uploadState(tusPath, remotePath, size);
+      if (state === 'complete') {
+        opts.onProgress?.(size, size);
+        return;
+      }
+      if (state === null) {
+        await this.createUpload(tusPath, size, true);
+      } else {
+        offset = state;
+      }
+    } else {
+      await this.createUpload(tusPath, size, opts.override === true);
+    }
+    opts.onCreated?.();
+    opts.onProgress?.(offset, size);
+
+    const url = `${this.rootUrl()}/${tusPath}`;
+    let failures = 0;
+    // do...while : un fichier vide est tout de même envoyé (un PATCH vide).
+    do {
+      checkCancelled();
+      const length = Math.min(this.uploadChunkSize, size - offset);
+      const start = offset;
+      try {
+        const reached = await this.withRetries(
+          url,
+          async (headers) => {
+            const res = await this.transfer.upload(url, localUri, {
+              offset: start,
+              length,
+              headers,
+              signal,
+              onProgress: (sent) => opts.onProgress?.(start + Math.min(sent, length), size),
+            });
+            return { status: res.status, value: res.uploadOffset };
+          },
+          {
+            // Content-Type fixé explicitement : le corps est envoyé tel
+            // quel, sans type MIME déduit du fichier — un type
+            // "image/png" à la place de application/offset+octet-stream
+            // faisait répondre 415 au serveur.
+            headers: {
+              'Content-Type': 'application/offset+octet-stream',
+              'Tus-Resumable': '1.0.0',
+              'Upload-Offset': String(start),
+            },
+            signal,
+          }
+        );
+        offset =
+          reached !== undefined && reached > start && reached <= size ? reached : start + length;
+        failures = 0;
+        opts.onProgress?.(offset, size);
+      } catch (e) {
+        checkCancelled();
+        if (!isRecoverableChunkError(e) || failures >= this.uploadRetryDelaysMs.length) throw e;
+        await delay(this.uploadRetryDelaysMs[failures], signal);
+        failures += 1;
+        checkCancelled();
+        const state = await this.uploadState(tusPath, remotePath, size);
+        if (state === 'complete') {
+          offset = size;
+          opts.onProgress?.(size, size);
+          break;
+        }
+        if (state === null) {
+          await this.createUpload(tusPath, size, true);
+          offset = 0;
+        } else {
+          offset = state;
+        }
+        opts.onProgress?.(offset, size);
+      }
+    } while (offset < size);
+  }
+
+  // Création de l'envoi (POST TUS).
+  private async createUpload(tusPath: string, size: number, override: boolean): Promise<void> {
     try {
       await this.request('POST', `${tusPath}?override=${override}`, {
-        headers: { 'Upload-Length': String(fileSize) },
+        headers: { 'Upload-Length': String(size), 'Tus-Resumable': '1.0.0' },
       });
     } catch (e) {
       if (e instanceof AgooError && e.status === 409 && !override) {
@@ -476,22 +642,33 @@ export class AgooClient implements AgooApi {
       }
       throw e;
     }
+  }
 
-    // Content-Type fixé explicitement : le corps est envoyé tel quel
-    // (UploadType.BINARY_CONTENT), sans type MIME déduit du fichier — un
-    // type "image/png" à la place de application/offset+octet-stream
-    // faisait répondre 415 au serveur.
-    const url = `${this.rootUrl()}/${tusPath}`;
-    await this.withRetries(url, async (headers) => {
-      const res = await this.transfer.upload(url, localUri, { method: 'PATCH', headers });
-      return { status: res.status, value: undefined };
-    }, {
-      headers: {
-        'Content-Type': 'application/offset+octet-stream',
-        'Tus-Resumable': '1.0.0',
-        'Upload-Offset': '0',
-      },
-    });
+  // Où en est un envoi côté serveur : position atteinte (octets reçus),
+  // 'complete' si le fichier est déjà entièrement là, ou null si le
+  // serveur ne connaît pas (ou plus) cet envoi et qu'il faut recommencer.
+  private async uploadState(
+    tusPath: string,
+    remotePath: string,
+    size: number
+  ): Promise<number | 'complete' | null> {
+    try {
+      const res = await this.request('HEAD', tusPath, { headers: { 'Tus-Resumable': '1.0.0' } });
+      const reached = Number(res.headers.get('Upload-Offset'));
+      const lengthHeader = res.headers.get('Upload-Length');
+      const length = lengthHeader === null ? size : Number(lengthHeader);
+      // Un envoi d'une autre taille à ce chemin n'est pas le nôtre.
+      if (Number.isInteger(reached) && reached >= 0 && reached <= size && length === size) {
+        return reached === size ? 'complete' : reached;
+      }
+    } catch (e) {
+      if (!(e instanceof AgooError) || (e.status !== 404 && e.status !== 410)) throw e;
+    }
+    // Envoi inconnu : soit il est terminé (le serveur l'oublie alors),
+    // soit il a été perdu. Le fichier distant le dit.
+    const item = await this.stat(remotePath);
+    if (item && !item.isDir && item.size === size) return 'complete';
+    return null;
   }
 }
 

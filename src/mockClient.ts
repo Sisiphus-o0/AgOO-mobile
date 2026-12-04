@@ -1,7 +1,13 @@
 // Client de démonstration : imite l'API agOO avec des données factices en
 // mémoire, pour voir/tester l'écran de navigation sans serveur réel.
 import { File } from 'expo-file-system';
-import { AgooError, type AgooApi, type LocalFile, type ResourceItem } from './agoo';
+import {
+  AgooError,
+  type AgooApi,
+  type LocalFile,
+  type ResourceItem,
+  type UploadOptions,
+} from './agoo';
 import { prepareDownload } from './files';
 
 type MockNode = {
@@ -162,8 +168,8 @@ export class MockAgooClient implements AgooApi {
     visit(this.root);
   }
 
-  async uploadFile(remotePath: string, localUri: string, override: boolean = false): Promise<void> {
-    await delay(500);
+  async uploadFile(remotePath: string, localUri: string, opts: UploadOptions = {}): Promise<void> {
+    await delay(300);
     // Comme le vrai client : taille réelle du fichier choisi.
     let size = 0;
     try {
@@ -171,6 +177,7 @@ export class MockAgooClient implements AgooApi {
     } catch {
       // fichier illisible : taille inconnue, sans importance en démo
     }
+    const override = opts.override === true || opts.resume === true;
     const segments = this.segments(remotePath);
     const name = segments.pop();
     const siblings = this.findChildren(segments);
@@ -183,6 +190,14 @@ export class MockAgooClient implements AgooApi {
         'Un fichier existe déjà à cet emplacement distant. Réessaie avec "remplacer".',
         { status: 409 }
       );
+    }
+    opts.onCreated?.();
+    // Progression simulée (environ 3 s), annulable.
+    const steps = 12;
+    for (let i = 0; i <= steps; i++) {
+      if (opts.signal?.aborted) throw new AgooError('Envoi annulé', { cancelled: true });
+      opts.onProgress?.(Math.round((size * i) / steps), size);
+      if (i < steps) await delay(250);
     }
     if (existing) {
       existing.size = size;

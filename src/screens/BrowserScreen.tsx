@@ -307,7 +307,7 @@ export default function BrowserScreen({ client, onLogout, isDemo, account, locke
     setUploadingName(name);
     setActivity(override ? `Remplacement de « ${name} »…` : `Envoi de « ${name} »…`);
     try {
-      await client.uploadFile(remotePath, localUri, override);
+      await client.uploadFile(remotePath, localUri, { override });
       discardPickedFile(localUri);
       finish(override ? `« ${name} » a été remplacé.` : `« ${name} » a été envoyé.`);
       await load();
