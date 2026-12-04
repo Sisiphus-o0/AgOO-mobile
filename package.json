@@ -1,6 +1,8 @@
 {
   "name": "agoo-mobile",
   "version": "1.0.0",
+  "description": "Client mobile (iOS / Android) pour le service de stockage et d'archivage agOO",
+  "license": "MIT",
   "main": "index.ts",
   "dependencies": {
     "expo": "~57.0.20",
@@ -20,7 +22,8 @@
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "typecheck": "tsc --noEmit"
   },
   "private": true
 }
