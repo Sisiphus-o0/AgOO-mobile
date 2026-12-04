@@ -1,7 +1,9 @@
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
-import { AgooApi, AgooClient, AgooConfig } from './src/agoo';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import type { AgooApi, AgooClient, AgooConfig } from './src/agoo';
+import { clearDownloads, clearTemporaryFiles, createAgooClient } from './src/files';
 import { MockAgooClient } from './src/mockClient';
 import BrowserScreen from './src/screens/BrowserScreen';
 import LockScreen from './src/screens/LockScreen';
@@ -16,16 +18,23 @@ export default function App() {
   const [client, setClient] = useState<AgooApi | null>(null);
   const [isDemo, setIsDemo] = useState(false);
   const [lockError, setLockError] = useState<string | null>(null);
-  const [autoLoginError, setAutoLoginError] = useState<string | null>(null);
+  // Message affiché sur l'écran de connexion (échec de la connexion
+  // automatique, session expirée...).
+  const [loginMessage, setLoginMessage] = useState<string | null>(null);
 
   useEffect(() => {
+    // Fichiers temporaires laissés par une session précédente
+    // (téléchargements déjà partagés, envois interrompus).
+    clearTemporaryFiles();
     attemptAutoConnect();
   }, []);
 
-  // Le jeton a expiré côté serveur : on revient à l'écran de connexion,
-  // les identifiants restent enregistrés pour une reconnexion rapide.
-  function handleSessionExpired() {
+  // Session perdue (jeton expiré, ou reconnexion impossible après le
+  // réveil du serveur) : retour à l'écran de connexion. Les identifiants
+  // restent enregistrés et pré-remplis pour une reconnexion rapide.
+  function handleSessionExpired(message: string) {
     setClient(null);
+    setLoginMessage(message);
     setPhase('settings');
   }
 
@@ -59,23 +68,25 @@ export default function App() {
     setConfig(cfg);
     setPhase('connecting');
     try {
-      const newClient = new AgooClient(cfg, handleSessionExpired);
+      const newClient = createAgooClient(cfg, handleSessionExpired);
       await newClient.login();
       setIsDemo(false);
       setClient(newClient);
       setPhase('browser');
     } catch (e: any) {
-      setAutoLoginError(e?.message ?? String(e));
+      setLoginMessage(e?.message ?? String(e));
       setPhase('settings');
     }
   }
 
+  // Rejette si l'enregistrement des identifiants échoue (empreinte
+  // annulée...) : SettingsScreen affiche alors l'erreur et reste ouvert.
   async function handleConnected(cfg: AgooConfig, newClient: AgooClient, useBiometrics: boolean) {
     await saveConfig(cfg, useBiometrics);
     setConfig(cfg);
     setIsDemo(false);
     setClient(newClient);
-    setAutoLoginError(null);
+    setLoginMessage(null);
     setPhase('browser');
   }
 
@@ -88,6 +99,7 @@ export default function App() {
   async function handleLogout() {
     client?.logout();
     setClient(null);
+    clearDownloads();
     if (isDemo) {
       // Mode démo : rien n'a été enregistré, on ne touche pas au compte réel.
       setIsDemo(false);
@@ -96,7 +108,7 @@ export default function App() {
     }
     await clearConfig();
     setConfig(null);
-    setAutoLoginError(null);
+    setLoginMessage(null);
     setPhase('settings');
   }
 
@@ -107,38 +119,41 @@ export default function App() {
     setPhase('settings');
   }
 
+  let screen: React.ReactNode = null;
   if (phase === 'checking' || phase === 'connecting') {
-    return (
+    screen = (
       <View style={styles.center}>
         <ActivityIndicator />
       </View>
     );
+  } else if (phase === 'locked') {
+    screen = (
+      <LockScreen
+        busy={false}
+        error={lockError}
+        onUnlock={attemptAutoConnect}
+        onUseAnotherAccount={handleUseAnotherAccount}
+      />
+    );
+  } else if (phase === 'browser' && client) {
+    screen = <BrowserScreen client={client} onLogout={handleLogout} isDemo={isDemo} />;
+  } else if (phase === 'settings') {
+    screen = (
+      <SettingsScreen
+        initial={config}
+        onConnected={handleConnected}
+        onSessionExpired={handleSessionExpired}
+        onDemo={handleDemo}
+        message={loginMessage}
+      />
+    );
   }
 
   return (
-    <>
-      {phase === 'locked' && (
-        <LockScreen
-          busy={false}
-          error={lockError}
-          onUnlock={attemptAutoConnect}
-          onUseAnotherAccount={handleUseAnotherAccount}
-        />
-      )}
-      {phase === 'browser' && client && (
-        <BrowserScreen client={client} onLogout={handleLogout} isDemo={isDemo} />
-      )}
-      {phase === 'settings' && (
-        <SettingsScreen
-          initial={config}
-          onConnected={handleConnected}
-          onSessionExpired={handleSessionExpired}
-          onDemo={handleDemo}
-          autoLoginError={autoLoginError}
-        />
-      )}
+    <SafeAreaProvider>
+      {screen}
       <StatusBar style="auto" />
-    </>
+    </SafeAreaProvider>
   );
 }
 

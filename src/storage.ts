@@ -35,12 +35,22 @@ export async function hasSavedConfig(): Promise<boolean> {
   return (await SecureStore.getItemAsync(BIOMETRIC_FLAG_KEY)) !== null;
 }
 
+// Peut échouer (et déclencher le prompt biométrique sur Android) : par
+// exemple si l'utilisateur annule l'empreinte. L'erreur est propagée pour
+// être affichée à l'écran ; l'état enregistré reste alors cohérent (plus
+// rien d'enregistré plutôt qu'un drapeau sans identifiants).
 export async function saveConfig(cfg: AgooConfig, useBiometrics: boolean): Promise<void> {
   // On supprime puis recrée l'entrée : changer de mode de protection sur
   // une entrée existante a un comportement peu fiable sur Android.
   await SecureStore.deleteItemAsync(KEY).catch(() => {});
-  await SecureStore.setItemAsync(KEY, JSON.stringify(cfg), biometricOptions(useBiometrics));
-  await SecureStore.setItemAsync(BIOMETRIC_FLAG_KEY, useBiometrics ? 'true' : 'false');
+  try {
+    await SecureStore.setItemAsync(KEY, JSON.stringify(cfg), biometricOptions(useBiometrics));
+    await SecureStore.setItemAsync(BIOMETRIC_FLAG_KEY, useBiometrics ? 'true' : 'false');
+  } catch (e) {
+    await SecureStore.deleteItemAsync(KEY).catch(() => {});
+    await SecureStore.deleteItemAsync(BIOMETRIC_FLAG_KEY).catch(() => {});
+    throw e;
+  }
 }
 
 // Peut déclencher le prompt biométrique si la protection est activée.

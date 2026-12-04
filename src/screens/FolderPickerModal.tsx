@@ -1,5 +1,5 @@
 import { Ionicons } from '@react-native-vector-icons/ionicons';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -9,7 +9,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { AgooApi, ResourceItem } from '../agoo';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { isSessionExpiredError, type AgooApi, type ResourceItem } from '../agoo';
 
 type Props = {
   visible: boolean;
@@ -20,31 +21,68 @@ type Props = {
   onConfirm: (destinationPath: string) => void;
 };
 
-export default function FolderPickerModal({
+function parentPath(path: string): string {
+  return path.split('/').slice(0, -1).join('/');
+}
+
+// Le contenu d'un Modal est rendu dans sa propre fenêtre native : il lui
+// faut son propre SafeAreaProvider pour mesurer l'encoche et la barre
+// d'accueil.
+export default function FolderPickerModal(props: Props) {
+  const [path, setPath] = useState(props.initialPath);
+
+  // Bouton retour Android : remonte d'un dossier, ou ferme à la racine.
+  function handleRequestClose() {
+    if (path !== '') setPath(parentPath(path));
+    else props.onCancel();
+  }
+
+  return (
+    <Modal visible={props.visible} animationType="slide" onRequestClose={handleRequestClose}>
+      <SafeAreaProvider>
+        <FolderPicker {...props} path={path} setPath={setPath} />
+      </SafeAreaProvider>
+    </Modal>
+  );
+}
+
+function FolderPicker({
   visible,
   client,
   title,
   initialPath,
   onCancel,
   onConfirm,
-}: Props) {
-  const [path, setPath] = useState(initialPath);
+  path,
+  setPath,
+}: Props & { path: string; setPath: (p: string) => void }) {
+  const insets = useSafeAreaInsets();
   const [folders, setFolders] = useState<ResourceItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Même garde que BrowserScreen : seule la réponse du dernier chargement
+  // du dossier affiché est prise en compte.
+  const loadSeq = useRef(0);
+
   const load = useCallback(async () => {
+    const target = path;
+    const seq = ++loadSeq.current;
+    const isCurrent = () => seq === loadSeq.current;
+    setFolders([]);
     setLoading(true);
     setError(null);
     try {
-      const list = await client.listResources(path);
+      const list = await client.listResources(target);
+      if (!isCurrent()) return;
       setFolders(
         list.filter((i) => i.isDir).sort((a, b) => a.name.localeCompare(b.name))
       );
     } catch (e: any) {
+      if (!isCurrent() || isSessionExpiredError(e)) return;
       setError(e?.message ?? String(e));
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [client, path]);
 
@@ -63,59 +101,57 @@ export default function FolderPickerModal({
   const breadcrumb = path ? `/${path}` : '/ (racine)';
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onCancel}>
-      <View style={styles.flex}>
-        <View style={styles.header}>
-          <TouchableOpacity onPress={onCancel}>
-            <Text style={styles.headerLink}>Annuler</Text>
-          </TouchableOpacity>
-          <Text style={styles.headerTitle} numberOfLines={1}>
-            {title}
-          </Text>
-          <View style={{ width: 60 }} />
-        </View>
-
-        <Text style={styles.breadcrumb} numberOfLines={1}>
-          {breadcrumb}
+    <View style={styles.flex}>
+      <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
+        <TouchableOpacity onPress={onCancel}>
+          <Text style={styles.headerLink}>Annuler</Text>
+        </TouchableOpacity>
+        <Text style={styles.headerTitle} numberOfLines={1}>
+          {title}
         </Text>
+        <View style={{ width: 60 }} />
+      </View>
 
-        {path !== '' && (
+      <Text style={styles.breadcrumb} numberOfLines={1}>
+        {breadcrumb}
+      </Text>
+
+      {path !== '' && (
+        <TouchableOpacity style={styles.backRow} onPress={() => setPath(parentPath(path))}>
+          <Text style={styles.backText}>.. (remonter)</Text>
+        </TouchableOpacity>
+      )}
+
+      {error && <Text style={styles.error}>{error}</Text>}
+
+      <FlatList
+        data={folders}
+        keyExtractor={(item) => item.path}
+        ListEmptyComponent={
+          !loading && !error ? <Text style={styles.empty}>Aucun sous-dossier</Text> : null
+        }
+        renderItem={({ item }) => (
           <TouchableOpacity
-            style={styles.backRow}
-            onPress={() => setPath(path.split('/').slice(0, -1).join('/'))}
+            style={styles.row}
+            onPress={() => setPath(item.path.replace(/^\/+/, ''))}
           >
-            <Text style={styles.backText}>.. (remonter)</Text>
+            <Ionicons name="folder" size={22} color="#2563eb" style={styles.rowIcon} />
+            <Text style={styles.rowName} numberOfLines={1}>
+              {item.name}
+            </Text>
           </TouchableOpacity>
         )}
+      />
 
-        {error && <Text style={styles.error}>{error}</Text>}
+      {loading && <ActivityIndicator style={styles.loader} />}
 
-        <FlatList
-          data={folders}
-          keyExtractor={(item) => item.path}
-          ListEmptyComponent={
-            !loading ? <Text style={styles.empty}>Aucun sous-dossier</Text> : null
-          }
-          renderItem={({ item }) => (
-            <TouchableOpacity
-              style={styles.row}
-              onPress={() => setPath(item.path.replace(/^\/+/, ''))}
-            >
-              <Ionicons name="folder" size={22} color="#2563eb" style={styles.rowIcon} />
-              <Text style={styles.rowName} numberOfLines={1}>
-                {item.name}
-              </Text>
-            </TouchableOpacity>
-          )}
-        />
-
-        {loading && <ActivityIndicator style={styles.loader} />}
-
-        <TouchableOpacity style={styles.confirmButton} onPress={() => onConfirm(path)}>
-          <Text style={styles.confirmButtonText}>Déplacer ici</Text>
-        </TouchableOpacity>
-      </View>
-    </Modal>
+      <TouchableOpacity
+        style={[styles.confirmButton, { marginBottom: insets.bottom + 16 }]}
+        onPress={() => onConfirm(path)}
+      >
+        <Text style={styles.confirmButtonText}>Déplacer ici</Text>
+      </TouchableOpacity>
+    </View>
   );
 }
 
@@ -125,7 +161,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 56,
     paddingBottom: 12,
     paddingHorizontal: 16,
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -153,7 +188,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#2563eb',
     paddingVertical: 14,
     alignItems: 'center',
-    margin: 16,
+    marginHorizontal: 16,
+    marginTop: 16,
     borderRadius: 8,
   },
   confirmButtonText: { color: '#fff', fontSize: 16, fontWeight: '600' },

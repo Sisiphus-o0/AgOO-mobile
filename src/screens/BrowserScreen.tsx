@@ -1,10 +1,11 @@
 import { Ionicons } from '@react-native-vector-icons/ionicons';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Sharing from 'expo-sharing';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   FlatList,
   RefreshControl,
   StyleSheet,
@@ -12,7 +13,16 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { AgooApi, formatBytes, joinPath, ResourceItem } from '../agoo';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  formatBytes,
+  isSessionExpiredError,
+  isUploadConflictError,
+  joinPath,
+  type AgooApi,
+  type ResourceItem,
+} from '../agoo';
+import { discardPickedFile } from '../files';
 import FolderPickerModal from './FolderPickerModal';
 
 type Props = {
@@ -21,20 +31,52 @@ type Props = {
   isDemo?: boolean;
 };
 
+function errorMessage(e: any): string {
+  return e?.message ?? String(e);
+}
+
+// Alerte d'erreur, sauf si la session est perdue : l'app est déjà revenue
+// à l'écran de connexion, qui affiche lui-même le message.
+function showError(e: unknown) {
+  if (isSessionExpiredError(e)) return;
+  Alert.alert('Erreur', errorMessage(e));
+}
+
+function parentPath(path: string): string {
+  return path.split('/').slice(0, -1).join('/');
+}
+
 export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
+  const insets = useSafeAreaInsets();
   const [path, setPath] = useState('');
   const [items, setItems] = useState<ResourceItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyName, setBusyName] = useState<string | null>(null);
+  const [uploadingName, setUploadingName] = useState<string | null>(null);
   const [movingItem, setMovingItem] = useState<ResourceItem | null>(null);
   const [syncing, setSyncing] = useState(false);
 
+  // Dossier affiché et numéro du dernier chargement lancé : une réponse
+  // qui arrive pour un autre dossier (navigation rapide) ou après un
+  // chargement plus récent est ignorée. La liste n'affiche donc jamais le
+  // contenu d'un autre dossier que le dossier en cours.
+  const pathRef = useRef(path);
+  const loadSeq = useRef(0);
+
   const load = useCallback(async () => {
+    const target = path;
+    // Rechargement demandé par une action lancée dans un dossier qu'on a
+    // quitté depuis : sans objet, et il ne doit pas annuler le
+    // chargement du dossier en cours.
+    if (target !== pathRef.current) return;
+    const seq = ++loadSeq.current;
+    const isCurrent = () => seq === loadSeq.current && pathRef.current === target;
     setLoading(true);
     setError(null);
     try {
-      const list = await client.listResources(path);
+      const list = await client.listResources(target);
+      if (!isCurrent()) return;
       // Dossiers d'abord, puis tri alphabétique.
       list.sort((a, b) => {
         if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
@@ -42,19 +84,41 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
       });
       setItems(list);
     } catch (e: any) {
-      setError(e?.message ?? String(e));
+      if (!isCurrent() || isSessionExpiredError(e)) return;
+      setError(errorMessage(e));
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [client, path]);
+
+  // Changement de dossier : on vide la liste immédiatement plutôt que de
+  // laisser l'ancien contenu sous le nouveau titre pendant le chargement.
+  const navigate = useCallback((next: string) => {
+    if (next === pathRef.current) return;
+    pathRef.current = next;
+    setItems([]);
+    setError(null);
+    setPath(next);
+  }, []);
 
   useEffect(() => {
     load();
   }, [load]);
 
+  // Bouton retour Android : remonte d'un dossier ; à la racine, le
+  // comportement par défaut (quitter l'app) s'applique.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (pathRef.current === '') return false;
+      navigate(parentPath(pathRef.current));
+      return true;
+    });
+    return () => sub.remove();
+  }, [navigate]);
+
   function openItem(item: ResourceItem) {
     if (item.isDir) {
-      setPath(item.path.replace(/^\/+/, ''));
+      navigate(item.path.replace(/^\/+/, ''));
       return;
     }
 
@@ -71,7 +135,7 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
     options.push('Déplacer vers… (expérimental)');
     actions.push(() => setMovingItem(item));
     options.push('Supprimer');
-    actions.push(() => deleteItem(item));
+    actions.push(() => confirmDelete(item));
     options.push('Annuler');
     actions.push(() => {});
 
@@ -87,6 +151,10 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
   async function downloadItem(item: ResourceItem) {
     setBusyName(item.name);
     try {
+      // Le fichier reste dans le cache de l'app jusqu'au prochain
+      // téléchargement, à la déconnexion ou au prochain démarrage : le
+      // supprimer dès la fermeture de la feuille de partage casserait les
+      // apps qui le lisent en différé (Android).
       const file = await client.downloadFile(item.path, item.name);
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(file.uri);
@@ -94,10 +162,21 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
         Alert.alert('Téléchargé', `Fichier enregistré : ${file.uri}`);
       }
     } catch (e: any) {
-      Alert.alert('Erreur', e?.message ?? String(e));
+      showError(e);
     } finally {
       setBusyName(null);
     }
+  }
+
+  function confirmDelete(item: ResourceItem) {
+    Alert.alert(
+      'Supprimer le fichier ?',
+      `« ${item.name} » sera supprimé définitivement du serveur.`,
+      [
+        { text: 'Annuler', style: 'cancel' },
+        { text: 'Supprimer', style: 'destructive', onPress: () => deleteItem(item) },
+      ]
+    );
   }
 
   async function deleteItem(item: ResourceItem) {
@@ -106,7 +185,7 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
       await client.deleteFile(item.path);
       await load();
     } catch (e: any) {
-      Alert.alert('Erreur', e?.message ?? String(e));
+      showError(e);
     } finally {
       setBusyName(null);
     }
@@ -122,7 +201,7 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
       );
       await load();
     } catch (e: any) {
-      Alert.alert('Erreur', e?.message ?? String(e));
+      showError(e);
     } finally {
       setBusyName(null);
     }
@@ -137,7 +216,7 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
       await client.moveFile(item.path, destinationFolder);
       await load();
     } catch (e: any) {
-      Alert.alert('Erreur', e?.message ?? String(e));
+      showError(e);
     } finally {
       setBusyName(null);
     }
@@ -157,7 +236,7 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
               await client.synchronize();
               Alert.alert('Synchronisation demandée', 'Tu seras notifié une fois terminée.');
             } catch (e: any) {
-              Alert.alert('Erreur', e?.message ?? String(e));
+              showError(e);
             } finally {
               setSyncing(false);
             }
@@ -167,57 +246,58 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
     );
   }
 
+  // Envoi (ou remplacement) du fichier choisi, avec indicateur de
+  // chargement. Renvoie true si la copie temporaire peut être supprimée.
+  async function sendFile(name: string, remotePath: string, localUri: string, override: boolean) {
+    setUploadingName(name);
+    try {
+      await client.uploadFile(remotePath, localUri, override);
+      discardPickedFile(localUri);
+      Alert.alert('Envoyé', override ? `${name} a été remplacé.` : `${name} a été envoyé.`);
+      await load();
+    } catch (e: any) {
+      if (!override && isUploadConflictError(e)) {
+        // On garde la copie temporaire le temps que l'utilisateur choisisse.
+        Alert.alert('Fichier existant', `${errorMessage(e)}\n\nRemplacer le fichier distant ?`, [
+          { text: 'Annuler', style: 'cancel', onPress: () => discardPickedFile(localUri) },
+          {
+            text: 'Remplacer',
+            style: 'destructive',
+            onPress: () => sendFile(name, remotePath, localUri, true),
+          },
+        ], { cancelable: true, onDismiss: () => discardPickedFile(localUri) });
+      } else {
+        discardPickedFile(localUri);
+        showError(e);
+      }
+    } finally {
+      setUploadingName(null);
+    }
+  }
+
   async function handleUpload() {
     const picked = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
     if (picked.canceled || !picked.assets?.length) return;
     const asset = picked.assets[0];
-    const remotePath = joinPath(path, asset.name);
-
-    setBusyName(asset.name);
-    try {
-      await client.uploadFile(remotePath, asset.uri, asset.size ?? 0, false);
-      Alert.alert('Envoyé', `${asset.name} a été envoyé.`);
-      await load();
-    } catch (e: any) {
-      const message = e?.message ?? String(e);
-      if (message.includes('existe déjà')) {
-        Alert.alert('Fichier existant', message + '\n\nRemplacer le fichier distant ?', [
-          { text: 'Annuler', style: 'cancel' },
-          {
-            text: 'Remplacer',
-            style: 'destructive',
-            onPress: async () => {
-              try {
-                await client.uploadFile(remotePath, asset.uri, asset.size ?? 0, true);
-                Alert.alert('Envoyé', `${asset.name} a été remplacé.`);
-                await load();
-              } catch (e2: any) {
-                Alert.alert('Erreur', e2?.message ?? String(e2));
-              }
-            },
-          },
-        ]);
-      } else {
-        Alert.alert('Erreur', message);
-      }
-    } finally {
-      setBusyName(null);
-    }
+    await sendFile(asset.name, joinPath(path, asset.name), asset.uri, false);
   }
 
   const breadcrumb = path ? `/${path}` : '/ (racine)';
+  const uploading = uploadingName !== null;
 
   return (
     <View style={styles.flex}>
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
         <TouchableOpacity onPress={onLogout}>
           <Text style={styles.headerLink}>Déconnexion</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle} numberOfLines={1}>
           {breadcrumb}
         </Text>
-        <TouchableOpacity onPress={handleUpload} disabled={busyName !== null}>
-          <Text style={styles.headerLink}>Envoyer</Text>
+        <TouchableOpacity onPress={handleUpload} disabled={busyName !== null || uploading}>
+          <Text style={[styles.headerLink, (busyName !== null || uploading) && styles.disabled]}>
+            Envoyer
+          </Text>
         </TouchableOpacity>
       </View>
 
@@ -240,11 +320,17 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
         </View>
       )}
 
+      {uploading && (
+        <View style={styles.uploadBanner}>
+          <ActivityIndicator size="small" color="#1d4ed8" />
+          <Text style={styles.uploadBannerText} numberOfLines={1}>
+            Envoi de « {uploadingName} »…
+          </Text>
+        </View>
+      )}
+
       {path !== '' && (
-        <TouchableOpacity
-          style={styles.backRow}
-          onPress={() => setPath(path.split('/').slice(0, -1).join('/'))}
-        >
+        <TouchableOpacity style={styles.backRow} onPress={() => navigate(parentPath(path))}>
           <Text style={styles.backText}>.. (remonter)</Text>
         </TouchableOpacity>
       )}
@@ -254,9 +340,10 @@ export default function BrowserScreen({ client, onLogout, isDemo }: Props) {
       <FlatList
         data={items}
         keyExtractor={(item) => item.path}
+        contentContainerStyle={{ paddingBottom: insets.bottom }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
         ListEmptyComponent={
-          !loading ? <Text style={styles.empty}>Dossier vide</Text> : null
+          !loading && !error ? <Text style={styles.empty}>Dossier vide</Text> : null
         }
         renderItem={({ item }) => (
           <TouchableOpacity
@@ -306,7 +393,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 56,
     paddingBottom: 12,
     paddingHorizontal: 16,
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -314,6 +400,7 @@ const styles = StyleSheet.create({
   },
   headerTitle: { flex: 1, textAlign: 'center', fontWeight: '600' },
   headerLink: { color: '#2563eb', fontSize: 14 },
+  disabled: { opacity: 0.4 },
   backRow: { padding: 12, backgroundColor: '#f3f4f6' },
   backText: { color: '#374151' },
   syncRow: { paddingVertical: 10, alignItems: 'center', backgroundColor: '#eff6ff' },
@@ -321,6 +408,15 @@ const styles = StyleSheet.create({
   syncText: { color: '#1d4ed8', fontSize: 13, fontWeight: '500' },
   demoBanner: { padding: 10, backgroundColor: '#fef3c7' },
   demoBannerText: { color: '#92400e', fontSize: 12, textAlign: 'center' },
+  uploadBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    padding: 10,
+    backgroundColor: '#dbeafe',
+  },
+  uploadBannerText: { color: '#1d4ed8', fontSize: 13, flexShrink: 1 },
   error: { color: '#dc2626', padding: 12 },
   empty: { textAlign: 'center', color: '#888', marginTop: 40 },
   row: {

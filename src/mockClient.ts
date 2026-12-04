@@ -1,7 +1,8 @@
 // Client de démonstration : imite l'API agOO avec des données factices en
 // mémoire, pour voir/tester l'écran de navigation sans serveur réel.
-import { File, Paths } from 'expo-file-system';
-import { AgooApi, AgooError, ResourceItem } from './agoo';
+import { File } from 'expo-file-system';
+import { AgooError, type AgooApi, type LocalFile, type ResourceItem } from './agoo';
+import { prepareDownload } from './files';
 
 type MockNode = {
   name: string;
@@ -150,13 +151,15 @@ export class MockAgooClient implements AgooApi {
     await delay(800); // simule une mise en file d'attente côté serveur
   }
 
-  async uploadFile(
-    remotePath: string,
-    _localUri: string,
-    size: number,
-    override: boolean = false
-  ): Promise<void> {
+  async uploadFile(remotePath: string, localUri: string, override: boolean = false): Promise<void> {
     await delay(500);
+    // Comme le vrai client : taille réelle du fichier choisi.
+    let size = 0;
+    try {
+      size = new File(localUri).size;
+    } catch {
+      // fichier illisible : taille inconnue, sans importance en démo
+    }
     const segments = this.segments(remotePath);
     const name = segments.pop();
     const siblings = this.findChildren(segments);
@@ -166,7 +169,8 @@ export class MockAgooClient implements AgooApi {
     const existing = siblings.find((n) => n.name === name);
     if (existing && !override) {
       throw new AgooError(
-        'Un fichier existe déjà à cet emplacement distant. Réessaie avec "remplacer".'
+        'Un fichier existe déjà à cet emplacement distant. Réessaie avec "remplacer".',
+        { status: 409 }
       );
     }
     if (existing) {
@@ -176,9 +180,10 @@ export class MockAgooClient implements AgooApi {
     }
   }
 
-  async downloadFile(path: string, fileName: string): Promise<File> {
+  async downloadFile(path: string, fileName: string): Promise<LocalFile> {
     await delay(400);
-    const destination = new File(Paths.cache, fileName);
+    // Même dossier et même assainissement du nom que le vrai client.
+    const destination = prepareDownload(fileName);
     destination.create({ overwrite: true });
     destination.write(
       `Ceci est un fichier de démonstration.\n\n` +

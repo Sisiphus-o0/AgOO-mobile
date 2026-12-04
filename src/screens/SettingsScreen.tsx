@@ -11,15 +11,21 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { AgooClient, AgooConfig } from '../agoo';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { AgooClient, AgooConfig } from '../agoo';
+import { createAgooClient } from '../files';
 import { biometricsAvailable, isBiometricLockEnabled } from '../storage';
 
 type Props = {
   initial: AgooConfig | null;
-  onConnected: (cfg: AgooConfig, client: AgooClient, useBiometrics: boolean) => void;
-  onSessionExpired: () => void;
+  // Enregistre les identifiants puis ouvre l'explorateur ; rejette si
+  // l'enregistrement échoue (empreinte annulée...).
+  onConnected: (cfg: AgooConfig, client: AgooClient, useBiometrics: boolean) => Promise<void>;
+  onSessionExpired: (message: string) => void;
   onDemo: () => void;
-  autoLoginError?: string | null;
+  // Message à afficher à l'ouverture (connexion automatique échouée,
+  // session expirée...).
+  message?: string | null;
 };
 
 // Reconstruit le lien personnel affiché à partir de la config sauvegardée
@@ -51,13 +57,14 @@ export default function SettingsScreen({
   onConnected,
   onSessionExpired,
   onDemo,
-  autoLoginError,
+  message,
 }: Props) {
+  const insets = useSafeAreaInsets();
   const [link, setLink] = useState(linkFromConfig(initial));
   const [login, setLogin] = useState(initial?.login ?? '');
   const [password, setPassword] = useState(initial?.password ?? '');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(autoLoginError ?? null);
+  const [error, setError] = useState<string | null>(message ?? null);
 
   const [bioAvailable] = useState(() => biometricsAvailable());
   const [useBio, setUseBio] = useState(bioAvailable);
@@ -80,19 +87,32 @@ export default function SettingsScreen({
       return;
     }
     setBusy(true);
+    const cfg: AgooConfig = {
+      baseUrl: parsed.baseUrl,
+      user: parsed.user,
+      login: login.trim(),
+      password,
+    };
+    const withBiometrics = bioAvailable && useBio;
+    let client: AgooClient;
     try {
-      const cfg: AgooConfig = {
-        baseUrl: parsed.baseUrl,
-        user: parsed.user,
-        login: login.trim(),
-        password,
-      };
-      const client = new AgooClient(cfg, onSessionExpired);
+      client = createAgooClient(cfg, onSessionExpired);
       await client.login();
-      onConnected(cfg, client, bioAvailable && useBio);
     } catch (e: any) {
       setError(e?.message ?? String(e));
-    } finally {
+      setBusy(false);
+      return;
+    }
+    try {
+      // En cas de succès cet écran est démonté : pas de setBusy(false).
+      await onConnected(cfg, client, withBiometrics);
+    } catch (e: any) {
+      const detail = e?.message ?? String(e);
+      setError(
+        withBiometrics
+          ? `Connexion réussie, mais l'enregistrement des identifiants a échoué (empreinte ou visage annulé ?) : ${detail}\n\nRéessaie, ou désactive le déverrouillage biométrique.`
+          : `Connexion réussie, mais l'enregistrement des identifiants a échoué : ${detail}`
+      );
       setBusy(false);
     }
   }
@@ -102,7 +122,13 @@ export default function SettingsScreen({
       style={styles.flex}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentContainerStyle={[
+          styles.container,
+          { paddingTop: insets.top + 40, paddingBottom: insets.bottom + 24 },
+        ]}
+        keyboardShouldPersistTaps="handled"
+      >
         <Text style={styles.title}>Connexion agOO</Text>
         <Text style={styles.label}>Lien personnel reçu</Text>
         <TextInput
@@ -164,7 +190,7 @@ export default function SettingsScreen({
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  container: { padding: 24, paddingTop: 64, flexGrow: 1 },
+  container: { padding: 24, flexGrow: 1 },
   title: { fontSize: 24, fontWeight: '700', marginBottom: 24 },
   label: { fontSize: 13, color: '#555', marginBottom: 4, marginTop: 12 },
   input: {
