@@ -1,6 +1,6 @@
 <div align="center">
 
-# 📦 agOO Mobile
+# agOO Mobile
 
 **Client mobile iOS / Android pour le service de stockage et d'archivage [agOO](https://agoo.saitis.net).**
 
@@ -15,24 +15,24 @@ Parcourir ses fichiers, envoyer, télécharger, rappeler depuis l'archive — de
 
 > [!WARNING]
 > **Projet en cours de développement — pas encore prêt pour le public.**
-> L'application fonctionne, mais elle demande encore du travail pour être réellement utilisable au quotidien, publiable sur les stores, et surtout **sécurisée**. Voir [🚧 État du projet](#-état-du-projet).
+> L'application fonctionne, mais elle demande encore du travail pour être réellement utilisable au quotidien, publiable sur les stores, et surtout **sécurisée**. Voir [État du projet](#état-du-projet).
 
 ---
 
-## ✨ Fonctionnalités
+## Fonctionnalités
 
-- 🔐 **Connexion simple** — un seul champ pour le lien personnel reçu (`https://agoo.saitis.net/<identifiant>`), plus identifiant et mot de passe.
-- 👆 **Déverrouillage biométrique** — identifiants chiffrés dans le trousseau de l'appareil (SecureStore), protégeables par empreinte / visage.
-- 📁 **Navigation** dans l'arborescence, tri dossiers d'abord, tirer pour rafraîchir.
-- ⬆️ **Envoi** de fichiers (protocole TUS), avec proposition de remplacement si le fichier existe déjà.
-- ⬇️ **Téléchargement** puis partage via la feuille de partage native.
-- 🗄️ **Rappel depuis l'archive** des fichiers hors ligne (bande).
-- 🔄 **Synchronisation** à la demande (archivage des envois / récupération des rappels).
-- 🗑️ **Suppression** et 🚚 **déplacement** de fichiers *(déplacement expérimental)*.
-- 💤 **Réveil automatique** de l'instance serveur lorsqu'elle est en veille (HTTP 502).
-- 🎭 **Mode démo** — données factices en mémoire, aucun serveur contacté.
+- **Connexion simple** — un seul champ pour le lien personnel reçu (`https://agoo.saitis.net/<identifiant>`), plus identifiant et mot de passe.
+- **Déverrouillage biométrique** — identifiants chiffrés dans le trousseau de l'appareil (SecureStore), protégeables par empreinte / visage.
+- **Navigation** dans l'arborescence, tri dossiers d'abord, tirer pour rafraîchir.
+- **Envoi** de fichiers (protocole TUS), avec proposition de remplacement si le fichier existe déjà.
+- **Téléchargement** puis partage via la feuille de partage native.
+- **Rappel depuis l'archive** des fichiers hors ligne (bande).
+- **Synchronisation** à la demande (archivage des envois / récupération des rappels).
+- **Suppression** et **déplacement** de fichiers *(déplacement expérimental)*.
+- **Réveil automatique** de l'instance serveur lorsqu'elle est en veille (HTTP 502).
+- **Mode démo** — données factices en mémoire, aucun serveur contacté.
 
-## 🚀 Démarrage
+## Démarrage
 
 Prérequis : [Node.js](https://nodejs.org) LTS et l'app [Expo Go](https://expo.dev/go) sur le téléphone (ou un émulateur).
 
@@ -50,9 +50,9 @@ npm start          # puis scanner le QR code avec Expo Go
 | `npm run ios`       | Ouvre sur un simulateur iOS          |
 | `npm run typecheck` | Vérification TypeScript              |
 
-> 💡 Pas de compte agOO ? Appuie sur **« Voir une démo (sans serveur) »** sur l'écran de connexion.
+> Pas de compte agOO ? Appuie sur **« Voir une démo (sans serveur) »** sur l'écran de connexion.
 
-## 🏗️ Architecture
+## Architecture
 
 ```
 App.tsx                      Machine à états : checking → locked/connecting → settings → browser
@@ -85,13 +85,13 @@ Le client est un portage TypeScript du client Python de référence [`saitis-net
 
 **Robustesse** : délai de 60 s par requête ; sur HTTP 502 l'instance est réveillée via `/cgi-bin/start-fb.cgi` puis la requête est rejouée (4 tentatives max) ; sur HTTP 401 la session est considérée expirée et l'utilisateur est renvoyé à l'écran de connexion.
 
-## 🔒 Sécurité
+## Sécurité
 
 - Seules les URL **HTTPS** sont acceptées.
 - Les identifiants ne quittent jamais l'appareil, hormis vers le serveur agOO configuré.
 - Stockage via `expo-secure-store` (Keychain iOS / Keystore Android), optionnellement verrouillé par biométrie.
 
-## 🚧 État du projet
+## État du projet
 
 L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste notamment :
 
@@ -118,11 +118,11 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 - [ ] Icônes, écran de démarrage et identifiants d'application définitifs.
 - [ ] Builds de production via EAS, politique de confidentialité, fiches App Store / Play Store.
 
-## ⚠️ Limites connues
+## Limites connues
 
 - L'envoi se fait en un seul `PATCH`, sans reprise sur coupure : adapté aux fichiers de taille raisonnable.
 - Le déplacement de fichiers généralise un endpoint que le client de référence n'utilise que pour changer de niveau de stockage : **à valider sur un vrai serveur**.
 
-## 📄 Licence
+## Licence
 
 [MIT](./LICENSE)
