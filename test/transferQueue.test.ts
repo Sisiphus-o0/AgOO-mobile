@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { AgooError, type AgooApi, type UploadOptions } from '../src/agoo.ts';
 import {
+  accountKey,
   DEMO_ACCOUNT,
   shouldDeleteRemoteAfterCancel,
   TransferQueue,
@@ -397,5 +398,34 @@ describe('annulation et fichier distant', () => {
 
   it('remplacement annulé : ne supprime pas, le fichier d’origine serait effacé avec', () => {
     assert.equal(shouldDeleteRemoteAfterCancel(entry({ created: true, override: true })), false);
+  });
+});
+
+describe('compte des envois', () => {
+  const alice = { baseUrl: 'https://agoo.example.com', user: 'alice', login: 'moi@example.com' };
+
+  it('même serveur, même espace, même identifiant : même compte', () => {
+    assert.equal(accountKey(alice), accountKey({ ...alice }));
+  });
+
+  it('deux espaces du même serveur avec le même identifiant : deux comptes', () => {
+    assert.notEqual(accountKey(alice), accountKey({ ...alice, user: 'bureau' }));
+  });
+
+  it('pas de confusion quand un champ contient le séparateur', () => {
+    assert.notEqual(
+      accountKey({ baseUrl: 'https://s', user: 'a|b', login: 'c' }),
+      accountKey({ baseUrl: 'https://s', user: 'a', login: 'b|c' })
+    );
+  });
+
+  it('se connecter à l’autre espace abandonne les envois du premier', async () => {
+    const bureau = accountKey({ ...alice, user: 'bureau' });
+    const { queue, files } = setup({
+      initial: [entry({ id: 'p1', account: accountKey(alice), localUri: 'file:///x/p1' })],
+    });
+    queue.forgetOtherAccounts(bureau);
+    assert.deepEqual(queue.getSnapshot().entries, []);
+    assert.deepEqual(files.discarded, ['file:///x/p1']);
   });
 });

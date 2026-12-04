@@ -20,14 +20,9 @@ import {
   verifyBiometricUnlock,
 } from './src/storage';
 import { fontAssets, fonts, makeStyles, useTheme } from './src/theme';
-import { DEMO_ACCOUNT, useUploadQueue } from './src/uploads';
+import { accountKey, DEMO_ACCOUNT, useUploadQueue } from './src/uploads';
 
 type Phase = 'checking' | 'locked' | 'connecting' | 'settings' | 'browser';
-
-// Compte auquel appartiennent les envois en file d'attente.
-function accountKey(cfg: AgooConfig): string {
-  return `${cfg.baseUrl}|${cfg.login}`;
-}
 
 function hostOf(url: string): string {
   try {

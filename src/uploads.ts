@@ -22,7 +22,7 @@ import {
   type UploadProgress,
 } from './transferQueue';
 
-export { DEMO_ACCOUNT } from './transferQueue';
+export { accountKey, DEMO_ACCOUNT } from './transferQueue';
 export type { UploadEntry, UploadProgress } from './transferQueue';
 
 const QUEUE_FILE = 'agoo-transfers.json';

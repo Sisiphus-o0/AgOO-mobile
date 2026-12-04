@@ -62,6 +62,14 @@ export interface TransferNotifier {
 // Compte du mode démo : ses envois ne sont jamais enregistrés.
 export const DEMO_ACCOUNT = 'demo';
 
+// Compte auquel appartiennent les envois : serveur, espace (segment du
+// lien personnel, là où partent les envois) et identifiant. Deux espaces
+// du même serveur sont deux comptes, même avec le même identifiant : les
+// envois de l'un ne doivent jamais partir vers l'autre.
+export function accountKey(cfg: { baseUrl: string; user: string; login: string }): string {
+  return JSON.stringify([cfg.baseUrl, cfg.user, cfg.login]);
+}
+
 // Après l'annulation d'un envoi, faut-il supprimer le fichier distant ?
 // Seulement si l'envoi l'a créé (created) sans remplacer un fichier
 // existant. Pour un remplacement, supprimer effacerait aussi le fichier
