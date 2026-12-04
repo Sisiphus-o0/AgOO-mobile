@@ -11,6 +11,8 @@ export type SheetAction = {
   onPress: () => void;
   destructive?: boolean;
   hint?: string;
+  // Choix actuel dans une liste d'options (coche à droite).
+  selected?: boolean;
 };
 
 type Props = {
@@ -109,7 +111,8 @@ function Sheet({
             return (
               <Pressable
                 key={action.label}
-                accessibilityRole="button"
+                accessibilityRole={action.selected === undefined ? 'button' : 'radio'}
+                accessibilityState={action.selected === undefined ? undefined : { selected: action.selected }}
                 onPress={() => onChoose(action)}
                 style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
               >
@@ -118,6 +121,7 @@ function Sheet({
                   <Text style={[styles.actionLabel, { color: tint }]}>{action.label}</Text>
                   {action.hint && <Text style={type.meta}>{action.hint}</Text>}
                 </View>
+                {action.selected && <Ionicons name="checkmark" size={22} color={colors.petrol} />}
               </Pressable>
             );
           })}

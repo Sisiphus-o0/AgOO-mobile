@@ -22,7 +22,17 @@ import {
   type ResourceItem,
 } from '../agoo';
 import { discardPickedFile } from '../files';
-import { fonts, makeStyles, radius, space, TOUCH, useTheme } from '../theme';
+import {
+  fonts,
+  makeStyles,
+  radius,
+  setThemePreference,
+  space,
+  TOUCH,
+  useTheme,
+  useThemePreference,
+  type ThemePreference,
+} from '../theme';
 import ActionSheet, { type SheetAction } from '../ui/ActionSheet';
 import FileRow, { describeFile, fileState, FileTile } from '../ui/FileRow';
 import FolderHeader, { HeaderIconButton, parentPath } from '../ui/FolderHeader';
@@ -51,6 +61,18 @@ function showError(e: unknown) {
   Alert.alert('Erreur', errorMessage(e));
 }
 
+const APPEARANCE_LABELS: Record<ThemePreference, string> = {
+  light: 'Clair',
+  dark: 'Sombre',
+  system: 'Système',
+};
+
+const APPEARANCE_OPTIONS: Array<{ value: ThemePreference; icon: SheetAction['icon']; hint?: string }> = [
+  { value: 'light', icon: 'sunny-outline' },
+  { value: 'dark', icon: 'moon-outline' },
+  { value: 'system', icon: 'phone-portrait-outline', hint: 'Suit le réglage du téléphone.' },
+];
+
 // Durée d'affichage d'une confirmation (« Envoyé », « Rappel demandé »...).
 const DONE_NOTICE_MS = 4000;
 
@@ -75,6 +97,8 @@ export default function BrowserScreen({ client, onLogout, isDemo, account, locke
   const [sheetItem, setSheetItem] = useState<ResourceItem | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const themePreference = useThemePreference();
 
   // Dossier affiché et numéro du dernier chargement lancé : une réponse
   // qui arrive pour un autre dossier (navigation rapide) ou après un
@@ -140,6 +164,7 @@ export default function BrowserScreen({ client, onLogout, isDemo, account, locke
     if (!locked) return;
     setSheetOpen(false);
     setMenuOpen(false);
+    setAppearanceOpen(false);
     setMovingItem(null);
   }, [locked]);
 
@@ -330,6 +355,12 @@ export default function BrowserScreen({ client, onLogout, isDemo, account, locke
       onPress: handleSync,
     },
     {
+      label: 'Apparence',
+      icon: 'contrast-outline',
+      hint: APPEARANCE_LABELS[themePreference],
+      onPress: () => setAppearanceOpen(true),
+    },
+    {
       label: isDemo ? 'Quitter la démo' : 'Se déconnecter',
       icon: 'log-out-outline',
       hint: isDemo ? undefined : 'Tes identifiants seront effacés de cet appareil.',
@@ -412,6 +443,19 @@ export default function BrowserScreen({ client, onLogout, isDemo, account, locke
         leading={account ? <AccountBadge /> : undefined}
         actions={menuActions}
         onClose={() => setMenuOpen(false)}
+      />
+
+      <ActionSheet
+        visible={appearanceOpen}
+        title="Apparence"
+        actions={APPEARANCE_OPTIONS.map((option) => ({
+          label: APPEARANCE_LABELS[option.value],
+          icon: option.icon,
+          hint: option.hint,
+          selected: themePreference === option.value,
+          onPress: () => setThemePreference(option.value),
+        }))}
+        onClose={() => setAppearanceOpen(false)}
       />
 
       {movingItem && (

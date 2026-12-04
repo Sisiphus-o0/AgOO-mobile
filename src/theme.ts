@@ -7,13 +7,17 @@
 // sur bande est « froid » (indigo) ; un fichier dont le rappel est en cours
 // se « réchauffe » (ambre).
 //
-// Le thème suit le réglage clair / sombre du téléphone (useTheme). Les
-// contrastes texte / fond respectent le niveau AA du WCAG dans les deux
-// thèmes (4,5:1 pour le texte, 3:1 pour les icônes).
+// Apparence au choix : claire, sombre, ou celle du téléphone (« Système »,
+// par défaut). Les contrastes texte / fond respectent le niveau AA du WCAG
+// dans les deux thèmes (4,5:1 pour le texte, 3:1 pour les icônes).
 import { IBMPlexSans_400Regular } from '@expo-google-fonts/ibm-plex-sans/400Regular';
 import { IBMPlexSans_500Medium } from '@expo-google-fonts/ibm-plex-sans/500Medium';
 import { IBMPlexSans_600SemiBold } from '@expo-google-fonts/ibm-plex-sans/600SemiBold';
-import { StyleSheet, useColorScheme, type TextStyle } from 'react-native';
+import { useSyncExternalStore } from 'react';
+import { Appearance, StyleSheet, useColorScheme, type TextStyle } from 'react-native';
+import { loadPreferences, savePreferences, type ThemePreference } from './preferences';
+
+export type { ThemePreference } from './preferences';
 
 export type Palette = {
   ink: string; // texte principal
@@ -71,31 +75,32 @@ const light: Palette = {
   switchThumb: '#FFFFFF',
 };
 
-// Sombre : fonds bleu-vert très foncés (dérivés de l'encre du thème clair,
-// pas un noir neutre), accent pétrole éclairci pour rester lisible.
+// Sombre : gris neutres (sans teinte) et bleu classique pour les actions,
+// sur le modèle des apps système. Les couleurs d'état restent les mêmes
+// familles (violet froid pour l'archive, ambre pour le rappel).
 const dark: Palette = {
-  ink: '#E3EBEA',
-  inkSoft: '#B4C2C1',
-  muted: '#93A3A2',
-  mist: '#10181B',
-  paper: '#182326',
-  pressed: '#22302F',
-  line: '#2A383C',
-  petrol: '#6BBCC6',
-  petrolPressed: '#58A8B2',
-  petrolTint: '#1C3539',
-  petrolDisabled: '#2B4246',
-  onPetrol: '#0A2125',
-  onPetrolDisabled: '#7D9295',
-  tape: '#A9B5E0',
-  tapeTint: '#252C45',
-  amber: '#E6AD5C',
-  amberTint: '#3A2B15',
+  ink: '#ECECEC',
+  inkSoft: '#C2C2C2',
+  muted: '#A0A0A0',
+  mist: '#121212',
+  paper: '#1E1E1E',
+  pressed: '#2A2A2A',
+  line: '#333333',
+  petrol: '#8AB4F8',
+  petrolPressed: '#A8C7FA',
+  petrolTint: '#1F2B3D',
+  petrolDisabled: '#2E3440',
+  onPetrol: '#0B1D36',
+  onPetrolDisabled: '#8C929A',
+  tape: '#C6B3F5',
+  tapeTint: '#2C2540',
+  amber: '#E8B15E',
+  amberTint: '#3A2C16',
   danger: '#F28B82',
   dangerTint: '#3C1F1D',
-  inverse: '#E3EBEA',
-  onInverse: '#10181B',
-  doneOnInverse: '#0E6E5C',
+  inverse: '#ECECEC',
+  onInverse: '#121212',
+  doneOnInverse: '#1B7A3E',
   scrim: 'rgba(0, 0, 0, 0.6)',
   shadow: '#000000',
   switchThumb: '#FFFFFF',
@@ -143,10 +148,47 @@ export type Theme = {
 export const lightTheme: Theme = { dark: false, colors: light, type: buildType(light) };
 export const darkTheme: Theme = { dark: true, colors: dark, type: buildType(dark) };
 
-// Thème courant : suit le réglage clair / sombre du téléphone et se met à
-// jour quand il change.
+// Apparence choisie (Clair / Sombre / Système), partagée par toute l'app.
+let themePreference: ThemePreference = loadPreferences().theme;
+const preferenceListeners = new Set<() => void>();
+
+// Applique aussi le choix aux éléments natifs (alertes, clavier, barre
+// d'état) : Appearance.setColorScheme force le thème de l'app, ou rend la
+// main au réglage du téléphone avec 'unspecified'.
+function applyToNativeUi(pref: ThemePreference): void {
+  try {
+    Appearance.setColorScheme?.(pref === 'system' ? 'unspecified' : pref);
+  } catch {
+    // Indisponible (web, anciennes versions d'Android) : seul le thème
+    // de l'app change.
+  }
+}
+applyToNativeUi(themePreference);
+
+export function setThemePreference(pref: ThemePreference): void {
+  if (pref === themePreference) return;
+  themePreference = pref;
+  savePreferences({ theme: pref });
+  applyToNativeUi(pref);
+  preferenceListeners.forEach((listener) => listener());
+}
+
+function subscribePreference(listener: () => void): () => void {
+  preferenceListeners.add(listener);
+  return () => preferenceListeners.delete(listener);
+}
+
+export function useThemePreference(): ThemePreference {
+  return useSyncExternalStore(subscribePreference, () => themePreference);
+}
+
+// Thème courant : l'apparence choisie, ou celle du téléphone en mode
+// « Système » (mise à jour dès que le réglage du téléphone change).
 export function useTheme(): Theme {
-  return useColorScheme() === 'dark' ? darkTheme : lightTheme;
+  const pref = useThemePreference();
+  const system = useColorScheme();
+  const scheme = pref === 'system' ? system : pref;
+  return scheme === 'dark' ? darkTheme : lightTheme;
 }
 
 // Feuille de styles qui dépend du thème, créée une seule fois par thème :
