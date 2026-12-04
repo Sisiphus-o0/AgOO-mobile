@@ -62,6 +62,14 @@ export interface TransferNotifier {
 // Compte du mode démo : ses envois ne sont jamais enregistrés.
 export const DEMO_ACCOUNT = 'demo';
 
+// Après l'annulation d'un envoi, faut-il supprimer le fichier distant ?
+// Seulement si l'envoi l'a créé (created) sans remplacer un fichier
+// existant. Pour un remplacement, supprimer effacerait aussi le fichier
+// d'origine, que le serveur n'a peut-être pas encore touché : on le laisse.
+export function shouldDeleteRemoteAfterCancel(entry: UploadEntry): boolean {
+  return entry.created && !entry.override;
+}
+
 type Deps = {
   store: QueueStore;
   files: QueueFiles;
@@ -212,8 +220,8 @@ export class TransferQueue {
   }
 
   // Retire un envoi de la file (et l'arrête s'il est en cours). Renvoie
-  // l'envoi retiré : s'il existait déjà côté serveur (created), le fichier
-  // distant est incomplet et l'appelant peut le supprimer.
+  // l'envoi retiré : shouldDeleteRemoteAfterCancel dit si l'appelant peut
+  // supprimer le fichier distant incomplet.
   remove(id: string): UploadEntry | null {
     const entry = this.find(id);
     if (!entry) return null;

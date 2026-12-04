@@ -101,7 +101,7 @@ Limites : le masquage dans le sélecteur d'apps est fait au mieux (sur Android, 
 
 - app fermée, tuée par le système ou téléphone redémarré : les envois reprennent au lancement suivant, une fois connecté, là où le serveur s'était arrêté ;
 - session expirée : les envois attendent la reconnexion ;
-- un envoi peut être annulé depuis la liste des envois (bandeau du bas) ; s'il avait commencé, le fichier incomplet est supprimé du serveur ;
+- un envoi peut être annulé depuis la liste des envois (bandeau du bas) ; s'il avait commencé, le fichier incomplet est supprimé du serveur, sauf pour un remplacement : rien n'est alors supprimé, car l'ancien fichier serait effacé avec (il a pu être remplacé en partie dès le début de l'envoi, selon le serveur) ;
 - un envoi qui échoue reste dans la liste avec la cause : « Réessayer », ou « Remplacer le fichier existant » si un fichier du même nom est apparu entre-temps ;
 - déconnexion : les envois en attente sont annulés (l'app demande confirmation) ; connexion avec un autre compte : ceux de l'ancien compte sont abandonnés, ils ne partent jamais vers un autre compte ;
 - mode démo : rien n'est enregistré.

@@ -17,7 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { formatBytes, isSessionExpiredError, joinPath, type AgooApi, type ResourceItem } from '../agoo';
 import { discardPickedFile } from '../files';
 import { setTransferNotification, requestTransferNotificationPermission } from '../transferNotification';
-import type { TransferQueue } from '../transferQueue';
+import { shouldDeleteRemoteAfterCancel, type TransferQueue } from '../transferQueue';
 import { useUploads, type UploadEntry, type UploadProgress } from '../uploads';
 import {
   fonts,
@@ -425,8 +425,8 @@ export default function BrowserScreen({
     Alert.alert(
       single ? 'Ce fichier existe déjà' : `${conflicts.length} fichiers existent déjà`,
       single
-        ? `Un fichier « ${conflicts[0].name} » est déjà dans ce dossier. Le remplacer par celui de ton téléphone ?`
-        : `${conflicts.map((f) => `« ${f.name} »`).join(', ')} sont déjà dans ce dossier. Les remplacer par ceux de ton téléphone ?`,
+        ? `Un fichier « ${conflicts[0].name} » est déjà dans ce dossier. Le remplacer par celui de ton téléphone ? L'ancien peut être effacé dès le début de l'envoi, même si celui-ci n'aboutit pas.`
+        : `${conflicts.map((f) => `« ${f.name} »`).join(', ')} sont déjà dans ce dossier. Les remplacer par ceux de ton téléphone ? Les anciens peuvent être effacés dès le début de l'envoi, même si celui-ci n'aboutit pas.`,
       [
         { text: single ? 'Annuler' : 'Ne pas les envoyer', style: 'cancel', onPress: () => discardFiles(conflicts) },
         { text: 'Remplacer', style: 'destructive', onPress: () => enqueueFiles(conflicts, folder, true) },
@@ -441,10 +441,12 @@ export default function BrowserScreen({
   }
 
   // Annule un envoi. S'il avait commencé, le fichier incomplet est
-  // supprimé du serveur (au mieux), une fois l'envoi arrêté.
+  // supprimé du serveur (au mieux), une fois l'envoi arrêté ; sauf pour un
+  // remplacement, où la suppression effacerait aussi le fichier d'origine
+  // (voir shouldDeleteRemoteAfterCancel).
   function cancelUpload(entry: UploadEntry) {
     const removed = queue.remove(entry.id);
-    if (!removed?.created) return;
+    if (!removed || !shouldDeleteRemoteAfterCancel(removed)) return;
     setTimeout(() => {
       client
         .deleteFile(removed.remotePath)
@@ -462,6 +464,7 @@ export default function BrowserScreen({
       actions.push({
         label: 'Remplacer le fichier existant',
         icon: 'swap-horizontal-outline',
+        hint: "L'ancien fichier peut être effacé dès le début de l'envoi.",
         onPress: () => queue.retry(entry.id, { override: true }),
       });
     } else if (entry.state === 'failed') {
@@ -471,7 +474,11 @@ export default function BrowserScreen({
       label: "Annuler l'envoi",
       icon: 'close-circle-outline',
       destructive: true,
-      hint: entry.created ? 'Le fichier incomplet sera supprimé du serveur.' : undefined,
+      hint: shouldDeleteRemoteAfterCancel(entry)
+        ? 'Le fichier incomplet sera supprimé du serveur.'
+        : entry.created
+          ? "Rien n'est supprimé du serveur. Si l'ancien fichier a déjà été remplacé en partie, renvoie-le."
+          : undefined,
       onPress: () => cancelUpload(entry),
     });
     return actions;

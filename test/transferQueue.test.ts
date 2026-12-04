@@ -7,6 +7,7 @@ import { describe, it } from 'node:test';
 import { AgooError, type AgooApi, type UploadOptions } from '../src/agoo.ts';
 import {
   DEMO_ACCOUNT,
+  shouldDeleteRemoteAfterCancel,
   TransferQueue,
   type QueueStore,
   type UploadEntry,
@@ -382,5 +383,19 @@ describe("file d'envois", () => {
     assert.equal(notifier.events.at(-1), 'update:Envoi de b.pdf|', "pas d'arrêt entre deux fichiers");
     await server.finish();
     assert.equal(notifier.events.at(-1), 'stop');
+  });
+});
+
+describe('annulation et fichier distant', () => {
+  it('supprime le fichier incomplet créé par un envoi annulé', () => {
+    assert.equal(shouldDeleteRemoteAfterCancel(entry({ created: true })), true);
+  });
+
+  it('ne supprime rien si l’envoi n’a pas encore été créé côté serveur', () => {
+    assert.equal(shouldDeleteRemoteAfterCancel(entry({ created: false })), false);
+  });
+
+  it('remplacement annulé : ne supprime pas, le fichier d’origine serait effacé avec', () => {
+    assert.equal(shouldDeleteRemoteAfterCancel(entry({ created: true, override: true })), false);
   });
 });
