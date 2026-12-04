@@ -1,11 +1,13 @@
 import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React, { useEffect, useRef, type ReactNode } from 'react';
-import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fonts, makeStyles, radius, space, TOUCH, useTheme } from '../theme';
 import type { IconName } from './Button';
 
 export type SheetAction = {
+  // Identifiant si deux actions peuvent porter le même libellé.
+  key?: string;
   label: string;
   icon: IconName;
   onPress: () => void;
@@ -21,6 +23,8 @@ type Props = {
   subtitle?: string;
   leading?: ReactNode;
   actions: SheetAction[];
+  // Bouton qui ferme la feuille (« Annuler » par défaut).
+  cancelLabel?: string;
   onClose: () => void;
 };
 
@@ -35,7 +39,7 @@ type Props = {
 // choisie n'est lancée qu'une fois la feuille fermée, car sur iOS une
 // alerte, un sélecteur ou une feuille de partage présentés pendant la
 // fermeture d'une Modal ne s'affichent pas.
-export default function ActionSheet({ visible, title, subtitle, leading, actions, onClose }: Props) {
+export default function ActionSheet({ visible, title, subtitle, leading, actions, cancelLabel, onClose }: Props) {
   const pending = useRef<(() => void) | null>(null);
 
   const runPending = () => {
@@ -65,7 +69,15 @@ export default function ActionSheet({ visible, title, subtitle, leading, actions
       onDismiss={runPending}
     >
       <SafeAreaProvider>
-        <Sheet title={title} subtitle={subtitle} leading={leading} actions={actions} onClose={onClose} onChoose={choose} />
+        <Sheet
+          title={title}
+          subtitle={subtitle}
+          leading={leading}
+          actions={actions}
+          cancelLabel={cancelLabel}
+          onClose={onClose}
+          onChoose={choose}
+        />
       </SafeAreaProvider>
     </Modal>
   );
@@ -76,6 +88,7 @@ function Sheet({
   subtitle,
   leading,
   actions,
+  cancelLabel = 'Annuler',
   onClose,
   onChoose,
 }: Omit<Props, 'visible'> & { onChoose: (a: SheetAction) => void }) {
@@ -105,12 +118,12 @@ function Sheet({
             </View>
           </View>
         )}
-        <View style={styles.actions}>
+        <ScrollView style={styles.scroll} contentContainerStyle={styles.actions} bounces={false}>
           {actions.map((action) => {
             const tint = action.destructive ? colors.danger : colors.ink;
             return (
               <Pressable
-                key={action.label}
+                key={action.key ?? action.label}
                 accessibilityRole={action.selected === undefined ? 'button' : 'radio'}
                 accessibilityState={action.selected === undefined ? undefined : { selected: action.selected }}
                 onPress={() => onChoose(action)}
@@ -125,13 +138,13 @@ function Sheet({
               </Pressable>
             );
           })}
-        </View>
+        </ScrollView>
         <Pressable
           accessibilityRole="button"
           onPress={onClose}
           style={({ pressed }) => [styles.cancel, pressed && styles.cancelPressed]}
         >
-          <Text style={styles.cancelLabel}>Annuler</Text>
+          <Text style={styles.cancelLabel}>{cancelLabel}</Text>
         </Pressable>
       </View>
     </View>
@@ -141,6 +154,7 @@ function Sheet({
 const useStyles = makeStyles(({ colors }) => ({
   root: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
   sheet: {
+    maxHeight: '90%',
     backgroundColor: colors.paper,
     borderTopLeftRadius: radius.sheet,
     borderTopRightRadius: radius.sheet,
@@ -166,6 +180,8 @@ const useStyles = makeStyles(({ colors }) => ({
     marginBottom: space.xs,
   },
   headerText: { flex: 1, gap: 2 },
+  // Longue liste (envois) : elle défile, le bouton Annuler reste visible.
+  scroll: { flexGrow: 0, flexShrink: 1 },
   actions: { paddingVertical: space.xs },
   action: {
     flexDirection: 'row',

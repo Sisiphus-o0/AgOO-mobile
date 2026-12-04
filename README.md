@@ -26,7 +26,8 @@ Parcourir ses fichiers, envoyer, télécharger, rappeler depuis l'archive — de
 - **Navigation** dans l'arborescence, tri dossiers d'abord, tirer pour rafraîchir, bouton retour Android pour remonter d'un dossier. L'état de chaque fichier se lit d'un coup d'œil : disponible, **Archivé** (sur bande) ou **Rappel en cours**.
 - **Menu d'un fichier** en feuille d'actions (bas de l'écran), identique sur iOS et Android.
 - **Apparence claire, sombre ou système** — menu ⋯ › Apparence ; « Système » (par défaut) suit le réglage du téléphone.
-- **Envoi** de fichiers (protocole TUS), avec proposition de remplacement si le fichier existe déjà. Le contenu est envoyé nativement depuis le fichier : pas de limite de durée, pas de copie en mémoire.
+- **Envoi** d'un ou plusieurs fichiers, avec proposition de remplacement si un fichier du même nom existe déjà. Les envois passent par une **file d'attente enregistrée** : ils partent l'un après l'autre, par morceaux, et **reprennent là où ils s'étaient arrêtés** après une coupure réseau ou au prochain lancement de l'app. Avancement affiché en bas de l'écran (voir [Transferts](#transferts)).
+- **Notification Android pendant les transferts** (« Envoi de rapport.pdf », avec l'avancement), pour qu'Android ne coupe pas un long envoi quand l'app passe en arrière-plan.
 - **Téléchargement** puis partage via la feuille de partage native.
 - **Rappel depuis l'archive** des fichiers hors ligne (bande).
 - **Synchronisation** à la demande (archivage des envois / récupération des rappels).
@@ -64,11 +65,13 @@ Cette commande ne compile pas le code natif. La compilation complète demande le
 
 > Pas de compte agOO ? Appuie sur **« Essayer la démo, sans compte »** sur l'écran de connexion.
 
+Dans Expo Go, tout fonctionne sauf la notification de transfert Android, qui demande du code natif : il faut alors un build de développement (`npx expo run:android`, ou un build EAS).
+
 ## Interface
 
 Une seule couleur d'action (bleu pétrole), du texte sombre sur fond clair, une seule police ([IBM Plex Sans](https://github.com/IBM/plex), trois graisses, chargée avec `expo-font`). La couleur forte est réservée à l'état des fichiers : neutre quand le fichier est disponible, indigo quand il est **archivé** sur bande, ambre pendant le **rappel**.
 
-- **Explorateur** : le nom du dossier en grand titre, le dossier parent en bouton retour, la liste des fichiers, et un bouton **Envoyer** toujours au même endroit (bas à droite). Les actions longues (envoi, téléchargement, synchronisation) et leur confirmation s'affichent dans un bandeau en bas de l'écran, sans bloquer la navigation.
+- **Explorateur** : le nom du dossier en grand titre, le dossier parent en bouton retour, la liste des fichiers, et un bouton **Envoyer** toujours au même endroit (bas à droite). Les actions longues (téléchargement, synchronisation) et leur confirmation s'affichent dans un bandeau en bas de l'écran, sans bloquer la navigation. Les envois ont leur propre bandeau (fichier en cours, pourcentage, nombre en attente ou en échec) ; le toucher ouvre la liste des envois. On peut continuer à naviguer et à ajouter des fichiers pendant un envoi.
 - **Menu d'un fichier** et **menu général** (⋯ : synchroniser, se déconnecter) en feuille d'actions. Elles remplacent les menus faits avec `Alert.alert` : sur Android, une alerte n'affiche que 3 boutons et ignorait les suivants (le menu d'un fichier en a 4 : « Annuler » disparaissait et le menu ne pouvait plus être fermé sans choisir une action). La feuille se ferme avec « Annuler », en touchant à côté ou avec le bouton retour.
 - Les confirmations à deux choix (supprimer, remplacer un fichier existant) restent des alertes natives.
 
@@ -84,11 +87,37 @@ Actif uniquement si **« Verrouiller avec l'empreinte ou le visage »** est coch
 - au retour au premier plan après **1 min** en arrière-plan (un aller-retour rapide, vers le sélecteur de fichiers ou la feuille de partage, ne verrouille pas) ;
 - après **5 min** sans toucher l'écran.
 
-L'écran verrouillé recouvre l'app sans la fermer : le dossier ouvert et un envoi en cours sont conservés. Il propose aussi « Se déconnecter ». Quand l'app passe en arrière-plan, son contenu est masqué pour l'aperçu du sélecteur d'apps.
+L'écran verrouillé recouvre l'app sans la fermer : le dossier ouvert est conservé et les envois continuent. Il propose aussi « Se déconnecter ». Quand l'app passe en arrière-plan, son contenu est masqué pour l'aperçu du sélecteur d'apps.
 
 Délais : `src/lockPolicy.ts` (testés dans `test/lock.test.ts`). Déverrouillage : relecture des identifiants protégés (`verifyBiometricUnlock()`, `src/storage.ts`), sans dépendance supplémentaire.
 
 Limites : le masquage dans le sélecteur d'apps est fait au mieux (sur Android, la capture peut être prise avant le masquage ; seul `FLAG_SECURE`, qui bloque aussi les captures d'écran, le garantit). Les menus ouverts sont fermés au verrouillage, mais une alerte native déjà affichée (confirmation de suppression...) peut rester visible au-dessus.
+
+## Transferts
+
+**Envoi par morceaux, avec reprise** (`uploadFile()`, `src/agoo.ts`). Le fichier part par morceaux de 10 Mo (un `PATCH` TUS chacun, envoyé nativement depuis le fichier, sans le charger en mémoire). Après une coupure, l'app attend un peu (2 s, puis 5, 10, 20, 30 s), demande au serveur où il en est (`HEAD`) et continue à partir de là. Si le serveur ne connaît plus l'envoi (instance redémarrée après une mise en veille), il recommence depuis le début ; s'il l'a déjà reçu en entier, il est considéré comme terminé. Après 5 essais sans réponse, l'envoi passe « en échec » et repart de lui-même au retour dans l'app.
+
+**File d'attente enregistrée** (`src/transferQueue.ts`, branchée sur l'appareil dans `src/uploads.ts`). Les fichiers choisis sont rangés dans le dossier Documents de l'app (`agoo-uploads`, que ni l'app ni le système ne vident) et la liste des envois est enregistrée dans `agoo-transfers.json` (compte, nom, dossier de destination, état ; aucun identifiant). Conséquences :
+
+- app fermée, tuée par le système ou téléphone redémarré : les envois reprennent au lancement suivant, une fois connecté, là où le serveur s'était arrêté ;
+- session expirée : les envois attendent la reconnexion ;
+- un envoi peut être annulé depuis la liste des envois (bandeau du bas) ; s'il avait commencé, le fichier incomplet est supprimé du serveur ;
+- un envoi qui échoue reste dans la liste avec la cause : « Réessayer », ou « Remplacer le fichier existant » si un fichier du même nom est apparu entre-temps ;
+- déconnexion : les envois en attente sont annulés (l'app demande confirmation) ; connexion avec un autre compte : ceux de l'ancien compte sont abandonnés, ils ne partent jamais vers un autre compte ;
+- mode démo : rien n'est enregistré.
+
+Chaque fichier en attente est supprimé de l'appareil dès qu'il est envoyé ou que son envoi est annulé. Les téléchargements, eux, ne sont pas mis en file : ils sont immédiats et ne reprennent pas après une coupure.
+
+**Notification Android** (`src/transferNotification.ts` et le module local `modules/transfer-notification`, en Kotlin, lié automatiquement par Expo). Pendant un envoi ou un téléchargement, un service de premier plan (type `dataSync`) affiche « Envoi de rapport.pdf » avec l'avancement et les envois en attente ; toucher la notification rouvre l'app. Tant qu'il tourne, Android n'arrête pas l'app en arrière-plan. Détails :
+
+- autorisations ajoutées au manifeste par le module : `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC` et `POST_NOTIFICATIONS` ;
+- Android 13+ : l'autorisation d'afficher des notifications est demandée une seule fois, au premier envoi. En cas de refus, l'envoi fonctionne et le service tourne quand même ; la notification n'apparaît que dans le gestionnaire de tâches d'Android ;
+- le service ne peut démarrer que lorsque l'app est au premier plan (règle d'Android 12+) : la file le démarre à l'ajout des fichiers et le garde d'un fichier à l'autre ;
+- Android 15 limite ce type de service à 6 h par 24 h ; au-delà, la notification disparaît et l'envoi continue tant que l'app reste ouverte ;
+- Google Play demande de déclarer le type `dataSync` (formulaire « services de premier plan » de la Play Console) lors de la publication ;
+- sans le module (Expo Go, iOS, web), ces fonctions ne font rien.
+
+**iOS** : pas d'équivalent. Le morceau en cours continue de partir quand l'app est en arrière-plan (session d'arrière-plan d'iOS), mais le suivant ne part qu'au retour dans l'app. Si iOS ferme l'app, la file reprend au lancement suivant.
 
 ## Architecture
 
@@ -97,9 +126,12 @@ App.tsx                      Machine à états (checking → locked/connecting �
 src/
 ├── agoo.ts                  Client REST agOO (AgooClient) + interface AgooApi (sans dépendance native)
 ├── files.ts                 Transferts natifs (expo-file-system) et nettoyage des fichiers temporaires
+├── transferQueue.ts         File d'envois (ordre, reprise, échecs), sans dépendance native
+├── uploads.ts               File d'envois branchée sur l'appareil (fichiers, enregistrement, hooks)
+├── transferNotification.ts  Notification de transfert Android (no-op sans le module natif)
 ├── mockClient.ts            Client de démonstration en mémoire (MockAgooClient)
 ├── storage.ts               Persistance SecureStore + option biométrique
-├── preferences.ts           Préférences non sensibles (apparence)
+├── preferences.ts           Préférences non sensibles (apparence, autorisation de notification déjà demandée)
 ├── lockPolicy.ts            Règles du verrouillage automatique (délais)
 ├── autoLock.ts              Hook useAutoLock : arrière-plan et inactivité
 ├── theme.ts                 Couleurs (clair / sombre), typographie, espacements, useTheme / makeStyles
@@ -108,21 +140,23 @@ src/
 │   ├── Button.tsx           Boutons (principal, secondaire, discret)
 │   ├── FileRow.tsx          Ligne de fichier, vignette et état (archivé, rappel en cours)
 │   ├── FolderHeader.tsx     En-tête de dossier (retour, titre)
-│   ├── States.tsx           Dossier vide, erreur, bandeau d'action
+│   ├── States.tsx           Dossier vide, erreur, bandeaux d'action et d'envoi
 │   └── TextField.tsx        Champ de saisie avec libellé
 └── screens/
     ├── SettingsScreen.tsx   Connexion
     ├── LockScreen.tsx       App verrouillée (ouverture ou en cours de session)
     ├── BrowserScreen.tsx    Explorateur de fichiers et actions
     └── FolderPickerModal.tsx  Choix du dossier de destination
+modules/transfer-notification/  Module Expo local (Android) : service de premier plan et notification
 test/
 ├── agoo.test.ts             Tests du client API (faux serveur, faux transferts)
+├── transferQueue.test.ts    Tests de la file d'envois (faux client, faux stockage)
 └── lock.test.ts             Tests des règles de verrouillage
 ```
 
 L'UI ne dépend que de l'interface `AgooApi` : le vrai client et le client de démo sont interchangeables.
 
-`src/agoo.ts` n'importe aucun module natif : les accès aux fichiers locaux (taille, envoi, téléchargement) passent par l'interface `FileTransfer`, implémentée avec `expo-file-system` dans `src/files.ts` et par un faux en mémoire dans les tests. C'est ce qui permet de tester le client directement avec Node.
+`src/agoo.ts` n'importe aucun module natif : les accès aux fichiers locaux (taille, envoi, téléchargement) passent par l'interface `FileTransfer`, implémentée avec `expo-file-system` dans `src/files.ts` et par un faux en mémoire dans les tests. C'est ce qui permet de tester le client directement avec Node. Même principe pour `src/transferQueue.ts` : stockage, fichiers et notification lui sont fournis par `src/uploads.ts`.
 
 ### API agOO
 
@@ -134,7 +168,7 @@ Le client est un portage TypeScript du client Python de référence [`saitis-net
 | Lister             | `GET /api/resources/<chemin>/`                                 |
 | Télécharger        | `GET /api/raw/<chemin>`                                        |
 | Supprimer          | `DELETE /api/resources/<chemin>`                               |
-| Envoyer            | `POST` + `PATCH /api/tus/<chemin>` (TUS 1.0.0)                 |
+| Envoyer            | `POST` puis `PATCH /api/tus/<chemin>` par morceaux, `HEAD` pour reprendre (TUS 1.0.0) |
 | Rappel / déplacer  | `PATCH /api/resources/<chemin>?action=copy&destination=…`      |
 | Synchroniser       | Dépôt TUS d'un fichier sentinelle `_sgbdb/archUnarchAsked`     |
 
@@ -152,8 +186,8 @@ Le client est un portage TypeScript du client Python de référence [`saitis-net
 - Stockage via `expo-secure-store` (Keychain iOS / Keystore Android), optionnellement verrouillé par biométrie. Un échec d'enregistrement (empreinte annulée...) est affiché à l'écran.
 - Verrouillage automatique (arrière-plan, inactivité) et contenu masqué dans le sélecteur d'apps quand le verrouillage est activé (voir [Verrouillage](#verrouillage)).
 - Les noms de fichiers reçus du serveur sont assainis : un téléchargement ne peut pas écrire en dehors de son dossier dans le cache.
-- Fichiers temporaires nettoyés : la copie d'un fichier envoyé est supprimée après l'envoi ; les téléchargements (dossier `agoo-downloads` du cache) sont effacés avant le téléchargement suivant, à la déconnexion et au démarrage.
-- Permissions Android réduites au strict nécessaire (Internet et biométrie) ; message Face ID en français.
+- Fichiers locaux nettoyés : un fichier en attente d'envoi (dossier `agoo-uploads`) est supprimé dès qu'il est envoyé, que son envoi est annulé, ou à la déconnexion ; les téléchargements (dossier `agoo-downloads` du cache) sont effacés avant le téléchargement suivant, à la déconnexion et au démarrage.
+- Permissions Android réduites au nécessaire : Internet, biométrie, et pour les transferts le service de premier plan et la notification ; message Face ID en français.
 
 ## État du projet
 
@@ -170,10 +204,13 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 
 ### Utilisabilité
 
-- [ ] Envoi par morceaux avec reprise sur coupure (TUS complet) et barre de progression.
+- [x] Envoi par morceaux avec reprise sur coupure (TUS complet) et barre de progression.
+- [x] Envoi multiple et file d'attente enregistrée (reprise au lancement suivant).
+- [x] Notification de transfert sur Android (service de premier plan).
+- [ ] Tester sur téléphone : coupure réseau pendant un envoi, app tuée pendant un envoi, notification Android (13, 14 et 15).
 - [ ] Validation du déplacement de fichiers sur un vrai serveur.
 - [ ] Affichage de l'espace utilisé (`getUsage()` existe déjà côté client).
-- [ ] Création de dossiers, renommage, envoi multiple.
+- [ ] Création de dossiers, renommage.
 - [x] Refonte de l'interface (thème, feuilles d'actions, états des fichiers).
 - [x] Mode sombre (Clair / Sombre / Système).
 
@@ -188,14 +225,16 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 
 ### Publication
 
-- [x] Tests automatisés du client API et des règles de verrouillage (`npm test`).
+- [x] Tests automatisés du client API, de la file d'envois et des règles de verrouillage (`npm test`).
 - [ ] Tests automatisés du stockage et des écrans.
 - [ ] Icônes, écran de démarrage et identifiants d'application définitifs.
 - [ ] Builds de production via EAS, politique de confidentialité, fiches App Store / Play Store.
 
 ## Limites connues
 
-- L'envoi se fait en un seul `PATCH`, sans reprise sur coupure : une coupure réseau oblige à tout renvoyer.
+- **Notification Android** : le code natif (`modules/transfer-notification`) n'a pas encore été compilé ni essayé sur un téléphone. À vérifier avec `npx expo run:android` avant de s'y fier.
+- **iOS** : pas de notification ni de service équivalent ; un long envoi ne progresse en arrière-plan que pour le morceau en cours (voir [Transferts](#transferts)).
+- Les téléchargements ne reprennent pas après une coupure.
 - **Déplacement (expérimental)** — le client de référence n'a pas d'opération « déplacer ». L'app réutilise l'endpoint de changement de niveau de stockage (`PATCH …?action=copy&rename=true&destination=…`), que le client Python n'appelle qu'avec une destination égale au chemin d'origine. Avec une autre destination, le résultat n'est pas garanti : l'action demandée au serveur est une **copie**, le fichier d'origine peut donc rester en place (à supprimer à la main) ; et avec `rename=true`, si un fichier du même nom existe déjà à destination, le serveur peut créer une copie renommée au lieu de le remplacer. Seuls les fichiers peuvent être déplacés, pas les dossiers. Comportement volontairement inchangé, **à valider sur un vrai serveur** (détail dans `moveFile()`, `src/agoo.ts`).
 
 ## Licence

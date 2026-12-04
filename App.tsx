@@ -20,8 +20,14 @@ import {
   verifyBiometricUnlock,
 } from './src/storage';
 import { fontAssets, fonts, makeStyles, useTheme } from './src/theme';
+import { DEMO_ACCOUNT, useUploadQueue } from './src/uploads';
 
 type Phase = 'checking' | 'locked' | 'connecting' | 'settings' | 'browser';
+
+// Compte auquel appartiennent les envois en file d'attente.
+function accountKey(cfg: AgooConfig): string {
+  return `${cfg.baseUrl}|${cfg.login}`;
+}
 
 function hostOf(url: string): string {
   try {
@@ -53,6 +59,11 @@ export default function App() {
   const [sessionLocked, setSessionLocked] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
   const [unlockError, setUnlockError] = useState<string | null>(null);
+
+  // File d'envois : elle part avec le client connecté, s'arrête quand il
+  // n'y en a plus (session expirée) et reprend à la reconnexion.
+  const uploadAccount = isDemo ? DEMO_ACCOUNT : config ? accountKey(config) : null;
+  const uploads = useUploadQueue(client, uploadAccount);
 
   const { appActive, onActivity } = useAutoLock(
     lockEnabled && !sessionLocked && (phase === 'browser' || phase === 'settings'),
@@ -127,6 +138,7 @@ export default function App() {
     try {
       const newClient = createAgooClient(cfg, handleSessionExpired);
       await newClient.login();
+      uploads.forgetOtherAccounts(accountKey(cfg));
       setIsDemo(false);
       setClient(newClient);
       setPhase('browser');
@@ -140,6 +152,8 @@ export default function App() {
   // annulée...) : SettingsScreen affiche alors l'erreur et reste ouvert.
   async function handleConnected(cfg: AgooConfig, newClient: AgooClient, useBiometrics: boolean) {
     await saveConfig(cfg, useBiometrics);
+    // Envois d'un autre compte (identifiants remplacés) : abandonnés.
+    uploads.forgetOtherAccounts(accountKey(cfg));
     setConfig(cfg);
     setLockEnabled(useBiometrics);
     setIsDemo(false);
@@ -159,6 +173,9 @@ export default function App() {
     client?.logout();
     setClient(null);
     clearDownloads();
+    // Envois en attente annulés (ceux du mode démo seulement en quittant
+    // la démo : ceux du compte enregistré attendent sa reconnexion).
+    uploads.clear(isDemo ? DEMO_ACCOUNT : undefined);
     setSessionLocked(false);
     if (isDemo) {
       // Mode démo : rien n'a été enregistré, on ne touche pas au compte réel.
@@ -216,7 +233,7 @@ export default function App() {
         onSecondary={handleUseAnotherAccount}
       />
     );
-  } else if (phase === 'browser' && client) {
+  } else if (phase === 'browser' && client && uploadAccount) {
     const account = isDemo
       ? { name: 'Mode démo', detail: 'Aucun compte connecté' }
       : config
@@ -229,6 +246,8 @@ export default function App() {
         isDemo={isDemo}
         account={account}
         locked={sessionLocked}
+        uploads={uploads}
+        uploadAccount={uploadAccount}
       />
     );
   } else if (phase === 'settings') {
@@ -258,7 +277,7 @@ export default function App() {
         </View>
 
         {/* L'écran verrouillé recouvre l'app sans la démonter : dossier
-            ouvert et envoi en cours sont conservés. Les feuilles d'actions
+            ouvert et envois en cours sont conservés. Les feuilles d'actions
             et le sélecteur de dossier se ferment d'eux-mêmes (prop locked
             de BrowserScreen). */}
         {sessionLocked && (

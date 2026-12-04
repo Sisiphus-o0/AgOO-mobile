@@ -25,7 +25,7 @@ function stripTrailingSlashes(uri: string): string {
   return uri.replace(/\/+$/, '');
 }
 
-function isInside(childUri: string, parent: Directory): boolean {
+export function isInside(childUri: string, parent: Directory): boolean {
   return stripTrailingSlashes(childUri).startsWith(`${stripTrailingSlashes(parent.uri)}/`);
 }
 
@@ -58,7 +58,7 @@ function chunksDirectory(): Directory {
 
 // Nettoyage complet des fichiers temporaires de l'app. Les fichiers en
 // attente d'envoi n'en font pas partie : ils sont rangés à part (voir
-// transferQueue.ts) et supprimés une fois envoyés.
+// uploads.ts) et supprimés une fois envoyés.
 export function clearTemporaryFiles(): void {
   clearDownloads();
   clearPickedFiles();

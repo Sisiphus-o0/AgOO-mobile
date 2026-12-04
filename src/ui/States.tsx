@@ -1,6 +1,6 @@
 import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React from 'react';
-import { ActivityIndicator, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { fonts, makeStyles, radius, space, useTheme } from '../theme';
 import Button, { type IconName } from './Button';
 
@@ -62,6 +62,65 @@ export function TransferBar({ text, done = false }: { text: string; done?: boole
   );
 }
 
+// Envois en file d'attente, affichés en bas de l'écran : celui en cours
+// avec son avancement, ou ceux qui n'ont pas abouti. Touche : liste des
+// envois.
+export function UploadBar({
+  title,
+  detail,
+  progress,
+  state,
+  onPress,
+}: {
+  title: string;
+  detail?: string;
+  progress: number | null; // 0 à 1, null si inconnu
+  state: 'running' | 'waiting' | 'failed';
+  onPress: () => void;
+}) {
+  const { colors } = useTheme();
+  const styles = useStyles();
+  const percent = progress === null ? null : Math.round(Math.min(1, Math.max(0, progress)) * 100);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={[title, detail].filter(Boolean).join('. ')}
+      accessibilityHint="Affiche la liste des envois"
+      accessibilityValue={percent === null ? undefined : { min: 0, max: 100, now: percent }}
+      onPress={onPress}
+      style={({ pressed }) => [styles.transfer, styles.upload, pressed && styles.uploadPressed]}
+    >
+      <View style={styles.uploadRow}>
+        {state === 'running' ? (
+          <ActivityIndicator color={colors.onInverse} />
+        ) : (
+          <Ionicons
+            name={state === 'failed' ? 'alert-circle-outline' : 'time-outline'}
+            size={22}
+            color={colors.onInverse}
+          />
+        )}
+        <View style={styles.uploadText}>
+          <Text style={styles.transferText} numberOfLines={1}>
+            {title}
+          </Text>
+          {detail && (
+            <Text style={styles.uploadDetail} numberOfLines={1}>
+              {detail}
+            </Text>
+          )}
+        </View>
+        <Ionicons name="chevron-up" size={20} color={colors.onInverse} />
+      </View>
+      {state === 'running' && (
+        <View style={styles.track}>
+          <View style={[styles.fill, { width: `${percent ?? 0}%` }]} />
+        </View>
+      )}
+    </Pressable>
+  );
+}
+
 const useStyles = makeStyles(({ colors }) => ({
   empty: { alignItems: 'center', paddingHorizontal: space.xxl, paddingTop: 64, gap: space.sm },
   emptyIcon: {
@@ -105,4 +164,12 @@ const useStyles = makeStyles(({ colors }) => ({
     minHeight: 52,
   },
   transferText: { flex: 1, fontFamily: fonts.medium, fontSize: 15, color: colors.onInverse },
+  upload: { flexDirection: 'column', alignItems: 'stretch', gap: space.sm },
+  uploadPressed: { opacity: 0.85 },
+  uploadRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  uploadText: { flex: 1, gap: 1 },
+  uploadDetail: { fontFamily: fonts.regular, fontSize: 13, lineHeight: 18, color: colors.onInverse, opacity: 0.8 },
+  // Barre d'avancement fine, en bas du bandeau.
+  track: { height: 3, borderRadius: 2, backgroundColor: colors.onInverse + '40', overflow: 'hidden' },
+  fill: { height: 3, borderRadius: 2, backgroundColor: colors.onInverse },
 }));
