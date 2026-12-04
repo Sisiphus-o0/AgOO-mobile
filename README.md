@@ -57,6 +57,8 @@ Pour vérifier que l'app se construit (bundles JavaScript iOS et Android) sans t
 npx expo export --platform ios --platform android --output-dir /tmp/agoo-export
 ```
 
+Cette commande ne compile pas le code natif. La compilation complète demande le SDK Android (`npx expo run:android`) ou macOS avec Xcode (`npx expo run:ios`), ou un build EAS.
+
 > Pas de compte agOO ? Appuie sur **« Voir une démo (sans serveur) »** sur l'écran de connexion.
 
 ## Architecture
