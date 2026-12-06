@@ -285,14 +285,20 @@ export class AgooClient implements AgooApi {
   }
 
   // Tente de réveiller une instance agOO arrêtée (les 502 en sont le signe).
-  private async wakeInstance(): Promise<boolean> {
+  // Renvoie null si le réveil a réussi, sinon la raison de l'échec (pour
+  // le message d'erreur : code HTTP, délai dépassé, erreur réseau).
+  private async wakeInstance(): Promise<string | null> {
+    const url = this.startUrl();
     try {
-      const res = await this.rawFetch('GET', this.startUrl(), {
+      const res = await this.rawFetch('GET', url, {
         Referer: `${this.rootUrl()}/`,
       });
-      return res.ok;
-    } catch {
-      return false;
+      return res.ok ? null : `${url} a répondu HTTP ${res.status}`;
+    } catch (e: any) {
+      if (e?.name === 'AbortError') {
+        return `${url} n'a pas répondu en ${Math.round(this.requestTimeoutMs / 1000)} s`;
+      }
+      return `${url} injoignable (${e?.message ?? e})`;
     }
   }
 
@@ -341,10 +347,10 @@ export class AgooClient implements AgooApi {
       }
 
       if (status === 502 && attempt < MAX_ATTEMPTS) {
-        const woke = await this.wakeInstance();
-        if (!woke) {
+        const wakeError = await this.wakeInstance();
+        if (wakeError) {
           throw new AgooError(
-            `${url} : le serveur ne répond pas (HTTP 502) et son réveil a échoué`,
+            `${url} : le serveur ne répond pas (HTTP 502) et son réveil a échoué : ${wakeError}`,
             { status: 502 }
           );
         }

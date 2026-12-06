@@ -190,7 +190,7 @@ describe('connexion et requêtes', () => {
       withLogin((call) => (call.url === WAKE_URL ? text('', 500) : text('', 502)))
     );
     await client.login();
-    await assert.rejects(client.listResources(''), /réveil a échoué/);
+    await assert.rejects(client.listResources(''), /réveil a échoué : .*start-fb\.cgi a répondu HTTP 500/);
   });
 
   it('reconnexion ratée après le réveil : retour à la connexion (point 3)', async () => {
