@@ -61,7 +61,18 @@ Pour vérifier que l'app se construit (bundles JavaScript iOS et Android) sans t
 npx expo export --platform ios --platform android --output-dir /tmp/agoo-export
 ```
 
-Cette commande ne compile pas le code natif. La compilation complète demande le SDK Android (`npx expo run:android`) ou macOS avec Xcode (`npx expo run:ios`), ou un build EAS.
+Cette commande ne compile pas le code natif. La compilation complète demande le SDK Android (`npx expo run:android`) ou macOS avec Xcode (`npx expo run:ios`), ou un build EAS. Pour Android, l'intégration continue s'en charge (voir ci-dessous).
+
+### APK Android (intégration continue)
+
+Le workflow GitHub Actions [`.github/workflows/android-apk.yml`](.github/workflows/android-apk.yml) construit un APK à chaque push sur `master`, à chaque pull request, et à la demande (onglet **Actions › APK Android › Run workflow**). Il lance la vérification des types et les tests, génère le projet Android (`npx expo prebuild`), puis compile avec Gradle (`assembleRelease`).
+
+Pour installer l'APK : ouvrir le build dans l'onglet **Actions**, télécharger l'artefact `agoo-<version>-<commit>` (une archive zip qui contient l'APK, gardée 30 jours), le décompresser sur le téléphone et autoriser l'installation d'apps de source inconnue.
+
+- L'APK est **signé avec la clé de debug** du modèle Expo, la même à chaque build : une nouvelle version s'installe par-dessus l'ancienne. Il ne peut pas être publié sur le Play Store, qui demande une clé de signature propre et un bundle AAB (EAS Build les gère).
+- Seules les architectures des téléphones sont incluses (`arm64-v8a`, `armeabi-v7a`). Pour un émulateur x86, ajouter `x86_64` à `reactNativeArchitectures` dans le workflow.
+- En cas d'échec de compilation, les erreurs sont recopiées dans le résumé du build.
+- Nom de paquet Android : `io.github.sisiphus_o0.agoo` (`android.package` dans `app.json`). Il peut encore changer, mais une app installée sous l'ancien nom devra être désinstallée. Après la première publication sur le Play Store, il ne pourra plus changer.
 
 > Pas de compte agOO ? Appuie sur **« Essayer la démo, sans compte »** sur l'écran de connexion.
 
@@ -231,7 +242,8 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 - [ ] Tests automatisés du stockage et des écrans.
 - [x] Icônes de l'app : piste B « Le casier » ; les pistes A et C restent disponibles (voir [docs/logo](docs/logo/README.md)).
 - [x] Écran de démarrage, clair et sombre, avec le logo.
-- [ ] Identifiants d'application définitifs.
+- [x] APK Android de test construit par GitHub Actions (signé avec la clé de debug).
+- [ ] Identifiants d'application définitifs (Android : `io.github.sisiphus_o0.agoo`, à confirmer avant le Play Store ; iOS : aucun).
 - [ ] Builds de production via EAS, politique de confidentialité, fiches App Store / Play Store.
 
 ## Limites connues

@@ -1,0 +1,90 @@
+# APK Android de test, construit à chaque push sur master, à chaque pull
+# request, ou à la demande (onglet Actions › « APK Android » › Run workflow).
+#
+# L'APK est signé avec la clé de debug du modèle Expo (la même à chaque build,
+# donc une nouvelle version s'installe par-dessus l'ancienne). Il s'installe
+# directement sur un téléphone, mais ne peut pas être publié sur le Play Store.
+name: APK Android
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      # JDK 17 : la version que vise le plugin Gradle de React Native 0.86.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+          cache-dependency-path: package-lock.json
+
+      - name: Dépendances
+        run: npm ci
+
+      - name: Types et tests
+        run: |
+          npm run typecheck
+          npm test
+
+      # Le dossier android/ n'est pas versionné : il est généré ici depuis app.json.
+      - name: Projet Android (expo prebuild)
+        run: npx expo prebuild --platform android --no-install
+
+      # Seulement les architectures des téléphones (ARM 64 et 32 bits) : APK
+      # plus léger, build plus court. Pour un émulateur, ajouter x86_64.
+      - name: Compilation de l'APK
+        working-directory: android
+        shell: bash
+        run: |
+          ./gradlew assembleRelease --no-daemon --console=plain \
+            -PreactNativeArchitectures=arm64-v8a,armeabi-v7a 2>&1 | tee ../gradle.log
+
+      # En cas d'échec, recopie les erreurs de compilation dans le résumé du
+      # build et dans une annotation, pour les lire sans ouvrir tout le journal.
+      - name: Erreurs de compilation
+        if: failure()
+        shell: bash
+        run: |
+          [ -f gradle.log ] || exit 0
+          extrait=$(grep -E -A6 '^e: |error:|^\* What went wrong' gradle.log | head -c 20000 || true)
+          [ -n "$extrait" ] || extrait=$(tail -n 60 gradle.log)
+          { echo '```'; echo "$extrait"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          message=${extrait//'%'/'%25'}
+          message=${message//$'\r'/'%0D'}
+          message=${message//$'\n'/'%0A'}
+          echo "::error title=Compilation Android::${message}"
+
+      - name: Nom de l'APK
+        run: |
+          nom="agoo-$(node -p "require('./app.json').expo.version")-${GITHUB_SHA::7}"
+          mv android/app/build/outputs/apk/release/app-release.apk "$nom.apk"
+          echo "APK_NAME=$nom" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: ${{ env.APK_NAME }}
+          path: ${{ env.APK_NAME }}.apk
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0

@@ -10,6 +10,8 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "io.github.sisiphus_o0.agoo",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#EEF2F1",
         "foregroundImage": "./assets/android-icon-foreground.png",
