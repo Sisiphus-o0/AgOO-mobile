@@ -13,3 +13,9 @@ android {
     versionName '1.0.0'
   }
 }
+
+dependencies {
+  implementation 'com.facebook.react:react-android'
+  // Même version que React Native (gradle/libs.versions.toml).
+  implementation 'com.squareup.okhttp3:okhttp:4.9.2'
+}
