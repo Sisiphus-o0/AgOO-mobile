@@ -248,7 +248,7 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 
 ## Limites connues
 
-- **Notification Android** : le code natif (`modules/transfer-notification`) n'a pas encore été compilé ni essayé sur un téléphone. À vérifier avec `npx expo run:android` avant de s'y fier.
+- **Notification Android** : le code natif (`modules/transfer-notification`) compile (build GitHub Actions), mais n'a pas encore été essayé sur un téléphone. À vérifier avec l'APK de test avant de s'y fier.
 - **iOS** : pas de notification ni de service équivalent ; un long envoi ne progresse en arrière-plan que pour le morceau en cours (voir [Transferts](#transferts)).
 - Les téléchargements ne reprennent pas après une coupure.
 - **Reprise des envois, à vérifier sur un vrai serveur** : elle repose sur les en-têtes TUS `Upload-Offset` et `Upload-Length` que le serveur renvoie à `HEAD`. Leur valeur réelle n'a pas encore été relevée (pendant un envoi, après sa fin, après une mise en veille de l'instance). Sans `Upload-Offset`, l'app considère la position comme inconnue et recommence l'envoi depuis le début.
