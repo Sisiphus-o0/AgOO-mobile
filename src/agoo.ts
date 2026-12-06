@@ -267,6 +267,18 @@ export class AgooClient implements AgooApi {
     const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);
     try {
       return await this.fetchImpl(url, { method, headers, body, signal: controller.signal });
+    } catch (e) {
+      // Le fetch d'Expo (expo/fetch, fetch global depuis le SDK 52) ne
+      // rejette pas avec une AbortError quand le signal se déclenche, mais
+      // avec « fetch failed: Fetch request has been canceled ». On se fie
+      // donc au signal, et non au nom de l'erreur, pour reconnaître le
+      // délai dépassé.
+      if (controller.signal.aborted) {
+        const err = new Error('timeout');
+        err.name = 'AbortError';
+        throw err;
+      }
+      throw e;
     } finally {
       clearTimeout(timer);
     }
@@ -313,7 +325,10 @@ export class AgooClient implements AgooApi {
           throw new AgooError('Envoi annulé', { cancelled: true });
         }
         if (e?.name === 'AbortError') {
-          throw new AgooError(`${url} : délai d'attente dépassé`, { network: true });
+          throw new AgooError(
+            `${url} : délai d'attente dépassé (pas de réponse du serveur en ${Math.round(this.requestTimeoutMs / 1000)} s)`,
+            { network: true }
+          );
         }
         throw new AgooError(`${url} : connexion impossible (${e?.message ?? e})`, { network: true });
       }

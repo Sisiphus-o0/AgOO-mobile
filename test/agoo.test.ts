@@ -226,6 +226,24 @@ describe('connexion et requêtes', () => {
     await client.login();
     await assert.rejects(client.listResources(''), /délai d'attente dépassé/);
   });
+
+  it('délai dépassé reconnu avec le fetch d’Expo (erreur « canceled »)', async () => {
+    const client = new AgooClient(
+      { baseUrl: BASE, user: 'alice', login: 'alice', password: 'secret' },
+      {
+        transfer: {} as FileTransfer,
+        requestTimeoutMs: 50,
+        // Comme expo/fetch : rejet avec une Error ordinaire à l'annulation.
+        fetch: (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init.signal?.addEventListener('abort', () =>
+              reject(new Error('fetch failed: Fetch request has been canceled'))
+            );
+          }),
+      }
+    );
+    await assert.rejects(client.login(), /délai d'attente dépassé/);
+  });
 });
 
 describe('stat() (point 15)', () => {
