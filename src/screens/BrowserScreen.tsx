@@ -82,7 +82,8 @@ export default function BrowserScreen({
   const { colors } = useTheme();
   const styles = useStyles();
 
-  const folder = useFolder(client);
+  // Le serveur répond : les envois coupés repartent.
+  const folder = useFolder(client, () => queue.retryNetworkFailures());
   const { path, items, loading, error, load, navigate, folderChanged } = folder;
   const { usage, readUsage, refreshUsage } = useUsage(client);
   const { downloads, download } = useDownloads(client, hidden);

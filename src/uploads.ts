@@ -21,6 +21,7 @@ import {
   type UploadEntry,
   type UploadProgress,
 } from './transferQueue';
+import { UploadRetry } from './uploadRetry';
 
 export { accountKey, DEMO_ACCOUNT } from './transferQueue';
 export type { UploadEntry, UploadProgress } from './transferQueue';
@@ -113,17 +114,23 @@ export function uploadQueue(): TransferQueue {
 }
 
 // Branche la file sur le client connecté (App). Au retour dans l'app, les
-// envois coupés (réseau, serveur indisponible) repartent d'eux-mêmes.
+// envois coupés (réseau, serveur indisponible) repartent d'eux-mêmes ; tant
+// qu'elle reste ouverte, uploadRetry.ts s'en charge.
 export function useUploadQueue(client: AgooApi | null, account: string | null): TransferQueue {
   const q = uploadQueue();
   useEffect(() => {
     q.setClient(client, account);
   }, [q, client, account]);
   useEffect(() => {
+    const retry = new UploadRetry(q);
     const sub = AppState.addEventListener('change', (state) => {
+      retry.setActive(state === 'active');
       if (state === 'active') q.retryNetworkFailures();
     });
-    return () => sub.remove();
+    return () => {
+      sub.remove();
+      retry.stop();
+    };
   }, [q]);
   return q;
 }

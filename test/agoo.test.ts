@@ -3,7 +3,7 @@
 // intégrée), sans dépendance : le serveur est simulé par un faux fetch et
 // les transferts natifs par un faux FileTransfer.
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 import {
   AgooClient,
   AgooError,
@@ -1027,6 +1027,263 @@ describe('envoi par morceaux avec reprise', () => {
       (e) => isCancelledError(e)
     );
     assert.equal(transferCalls.length, 2);
+  });
+});
+
+// Coupure pendant un envoi de 25 octets, par morceaux de 10 : le deuxième
+// morceau échoue, puis `cut` dit, à chaque requête de la reprise, si elle
+// échoue aussi (une erreur à lever, ou le code HTTP d'un refus).
+describe('coupure qui dure pendant un envoi', () => {
+  const TUS = `${ROOT}/api/tus/a.bin`;
+  type Failure = 'réseau' | number | undefined;
+  type Step = 'HEAD' | 'GET' | 'POST' | 'PATCH';
+
+  const count = (steps: Step[], step: Step) => steps.filter((s) => s === step).length;
+  const isNetwork = (e: any) => e.network === true;
+
+  function cutUpload(opts: {
+    // n : combien de fois cette étape a déjà été tentée depuis la coupure.
+    cut: (step: Step, n: number) => Failure;
+    resume?: boolean;
+    // Le serveur a oublié l'envoi : il faudra le recréer.
+    forgotten?: boolean;
+    delays?: number[];
+    onStep?: (step: Step) => void;
+  }) {
+    const steps: Step[] = [];
+    let received = 0;
+    let isCut = opts.resume === true;
+    let { forgotten } = opts;
+    const fails = (step: Step): number | null => {
+      if (!isCut) return null;
+      const n = count(steps, step);
+      steps.push(step);
+      opts.onStep?.(step);
+      const failure = opts.cut(step, n);
+      if (failure === 'réseau') throw new TypeError('Network request failed');
+      return failure ?? null;
+    };
+    const env = setup(
+      withLogin((call) => {
+        const status = fails(call.method as Step);
+        if (status !== null) return text('', status);
+        if (call.method === 'POST') {
+          received = 0;
+          if (isCut) forgotten = false;
+          return text('', 201);
+        }
+        if (call.method === 'HEAD') return forgotten ? text('', 404) : tusHead(received, 25);
+        return text('', 404);
+      }),
+      {
+        uploadChunkSize: 10,
+        uploadRetryDelaysMs: opts.delays ?? [0, 0, 0, 0, 0],
+        transfer: {
+          fileSize: async () => 25,
+          upload: async (_url, _uri, { offset, length }) => {
+            if (!isCut && offset === 10) {
+              isCut = true;
+              throw new TypeError('Network request failed');
+            }
+            const status = fails('PATCH');
+            if (status !== null) return { status };
+            received = offset + length;
+            return { status: 204 };
+          },
+        },
+      }
+    );
+    const send = async (more: { signal?: AbortSignal; onCreated?: () => void } = {}) => {
+      await env.client.login();
+      await env.client.uploadFile('a.bin', 'file:///x', { resume: opts.resume, ...more });
+    };
+    const posts = () =>
+      env.calls.filter((c) => c.method === 'POST' && c.url.startsWith(TUS)).map((c) => c.url);
+    return { ...env, send, steps, posts, received: () => received };
+  }
+
+  for (const lasts of [1, 4]) {
+    it(`pendant la demande de position, ${lasts} essai(s) : l’envoi continue`, async () => {
+      const { send, steps, received, posts } = cutUpload({
+        cut: (step, n) => (step === 'HEAD' && n < lasts ? 'réseau' : undefined),
+      });
+      await send();
+      assert.equal(received(), 25);
+      assert.equal(count(steps, 'HEAD'), lasts + 1);
+      assert.equal(posts().length, 1, 'rien n’est recréé');
+    });
+  }
+
+  it('pendant la demande de position, 5 essais : échec réseau, sans insister', async () => {
+    const { send, steps } = cutUpload({ cut: (step) => (step === 'HEAD' ? 'réseau' : undefined) });
+    await assert.rejects(send(), isNetwork);
+    assert.deepEqual(steps, ['HEAD', 'HEAD', 'HEAD', 'HEAD', 'HEAD']);
+  });
+
+  it('attend de plus en plus longtemps entre deux essais', async () => {
+    const settle = async () => {
+      for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+    };
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const { send, steps } = cutUpload({
+        cut: () => 'réseau',
+        delays: [2_000, 5_000, 10_000],
+      });
+      const sent = assert.rejects(send(), isNetwork);
+      const seen: number[] = [];
+      for (let second = 1; second <= 20; second++) {
+        await settle();
+        mock.timers.tick(1_000);
+        await settle();
+        while (seen.length < steps.length) seen.push(second);
+      }
+      assert.deepEqual(seen, [2, 7, 17]);
+      await sent;
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  for (const lasts of [1, 4]) {
+    it(`pendant la recréation, ${lasts} essai(s) : recréé puis envoyé en entier`, async () => {
+      const { send, steps, received, posts } = cutUpload({
+        forgotten: true,
+        cut: (step, n) => (step === 'POST' && n < lasts ? 'réseau' : undefined),
+      });
+      await send();
+      assert.equal(received(), 25);
+      assert.equal(count(steps, 'POST'), lasts + 1);
+      assert.deepEqual(new Set(posts().slice(1)), new Set([`${TUS}?override=true`]));
+    });
+  }
+
+  it('pendant la recréation, 5 essais : échec réseau', async () => {
+    const { send, steps } = cutUpload({
+      forgotten: true,
+      cut: (step) => (step === 'POST' ? 'réseau' : undefined),
+    });
+    await assert.rejects(send(), isNetwork);
+    assert.equal(count(steps, 'POST'), 5);
+  });
+
+  for (const lasts of [1, 4, 5]) {
+    it(`au début d’une reprise, ${lasts} essai(s) : continue`, async () => {
+      const { send, steps, received, posts } = cutUpload({
+        resume: true,
+        cut: (step, n) => (step === 'HEAD' && n < lasts ? 'réseau' : undefined),
+      });
+      await send();
+      assert.equal(received(), 25);
+      assert.equal(count(steps, 'HEAD'), lasts + 1);
+      assert.deepEqual(posts(), []);
+    });
+  }
+
+  it('au début d’une reprise : échec après le premier essai et 5 autres', async () => {
+    const { send, steps } = cutUpload({ resume: true, cut: () => 'réseau' });
+    await assert.rejects(send(), isNetwork);
+    assert.equal(steps.length, 6);
+  });
+
+  it('erreur du serveur (503) pendant la demande : passagère aussi', async () => {
+    const { send, received } = cutUpload({
+      cut: (step, n) => (step === 'HEAD' && n < 3 ? 503 : undefined),
+    });
+    await send();
+    assert.equal(received(), 25);
+  });
+
+  it('un morceau reçu remet le compte à zéro', async () => {
+    // Neuf essais ratés, en deux fois : un morceau et 3 demandes, puis, après
+    // un morceau reçu, un morceau et 4 demandes.
+    const { send, received } = cutUpload({
+      cut: (step, n) =>
+        (step === 'HEAD' && (n < 3 || (n > 3 && n < 8))) || (step === 'PATCH' && n === 1)
+          ? 'réseau'
+          : undefined,
+    });
+    await send();
+    assert.equal(received(), 25);
+  });
+
+  it('une position obtenue ne suffit pas : la demande passe, le morceau échoue', async () => {
+    const { send, steps } = cutUpload({
+      cut: (step) => (step === 'PATCH' ? 'réseau' : undefined),
+    });
+    await assert.rejects(send(), isNetwork);
+    assert.equal(count(steps, 'HEAD'), 5);
+    assert.equal(count(steps, 'PATCH'), 5);
+  });
+
+  it('création d’un envoi neuf : jamais rejouée', async () => {
+    let posts = 0;
+    const { client, transferCalls } = setup(
+      withLogin(() => {
+        posts += 1;
+        throw new TypeError('Network request failed');
+      }),
+      { transfer: { fileSize: async () => 25 } }
+    );
+    await client.login();
+    await assert.rejects(client.uploadFile('a.bin', 'file:///x'), isNetwork);
+    assert.equal(posts, 1);
+    assert.equal(transferCalls.length, 0);
+  });
+
+  for (const status of [403, 413]) {
+    it(`refus (${status}) pendant la demande : sort tout de suite`, async () => {
+      const { send, steps } = cutUpload({ cut: () => status });
+      await assert.rejects(send(), (e: any) => e.status === status);
+      assert.deepEqual(steps, ['HEAD']);
+    });
+
+    it(`refus (${status}) à la recréation : sort tout de suite`, async () => {
+      const { send, steps } = cutUpload({
+        forgotten: true,
+        cut: (step) => (step === 'POST' ? status : undefined),
+      });
+      await assert.rejects(send(), (e: any) => e.status === status);
+      assert.equal(count(steps, 'POST'), 1);
+    });
+  }
+
+  it('session perdue pendant la demande : sort tout de suite', async () => {
+    const { send, steps, expired } = cutUpload({ cut: () => 401 });
+    await assert.rejects(send(), (e) => isSessionExpiredError(e));
+    assert.equal(count(steps, 'HEAD'), 2); // une fois avec le jeton renouvelé
+    assert.equal(expired.length, 1);
+  });
+
+  it('annulé pendant la demande : s’arrête, sans rien recréer', async () => {
+    const controller = new AbortController();
+    const { send, steps } = cutUpload({
+      forgotten: true,
+      cut: () => undefined,
+      onStep: (step) => step === 'HEAD' && controller.abort(),
+    });
+    await assert.rejects(send({ signal: controller.signal }), (e) => isCancelledError(e));
+    assert.equal(count(steps, 'POST'), 0);
+  });
+
+  it('annulé pendant l’attente : s’arrête aussitôt', async () => {
+    const controller = new AbortController();
+    const { send, steps } = cutUpload({ cut: () => 'réseau', delays: [60_000] });
+    const sent = assert.rejects(send({ signal: controller.signal }), (e) => isCancelledError(e));
+    await sleep(5);
+    controller.abort();
+    await sent;
+    assert.deepEqual(steps, []);
+  });
+
+  it('reprise d’un fichier vide, oublié du serveur : recréé et envoyé', async () => {
+    const { client, transferCalls } = setup(
+      withLogin((call) => (call.method === 'POST' ? text('', 201) : text('', 404))),
+      { transfer: { fileSize: async () => 0 } }
+    );
+    await client.login();
+    await client.uploadFile('vide.txt', 'file:///x', { resume: true });
+    assert.equal(transferCalls.length, 1);
   });
 });
 

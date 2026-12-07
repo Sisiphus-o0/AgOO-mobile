@@ -1,6 +1,6 @@
 # Phase 2 — Confort : plusieurs fichiers d'un coup, et les retrouver
 
-> **Statut** : 📝 écrite le 07/12/2026, à lancer
+> **Statut** : 🚧 en cours, lancée le 07/12/2026
 > **Lancer** : `/clear`, puis `/goal lis et applique docs/phases/phase-2-confort.md ; le goal est fini quand chaque lot est ✅, ⚠️ ou « pas commencé » et que le bilan est poussé (un lot ⚠️ compte comme fini, rien n'attend de réponse de ma part)`
 >
 > **Chaque lot se termine par** : tests → factoriser → sous-agent `/simplify` → la barrière verte (plus bas) → relecture de
@@ -68,7 +68,7 @@ téléphone, ce que des tests ne peuvent qu'imiter. Il est à part, pour ne rien
 
 ## Lots
 
-- [ ] **Lot 1 — La reprise des envois, réparée**
+- [x] **Lot 1 ✅ — La reprise des envois, réparée**
   - Le problème, reproduit le 07/12 : après une coupure pendant un morceau, `uploadFile` attend 2 s puis demande au serveur où il en
     est. Cette demande est faite **dans le `catch`** : si le réseau est encore coupé, son erreur sort aussitôt. L'envoi échoue au premier
     essai, pas au cinquième.
@@ -192,7 +192,14 @@ Quand tu pourras, avec l'APK de la CI (onglet **Actions › APK Android**). Rien
 
 ## Journal du goal
 
-_Rempli pendant le goal : heures, choix faits seul, écarts au plan, blocages._
+**Début : 07/12/2026, 22:20.** Aucun nouveau lot après 02:20, sauf le lot 8. Au départ : 272 tests Node, 121 tests d'écran, tout vert.
+
+**Lot 1** (22:20 – 22:30) ✅
+- Une coupure pendant la demande de position ou la recréation compte comme un essai raté ; 14 des nouveaux tests échouent sur l'ancien code.
+- Trouvé en chemin : un envoi annulé pendant la demande de position pouvait être recréé sur le serveur juste après. Corrigé.
+- Le minuteur est dans `src/uploadRetry.ts`. Choix fait seul : ses 30 minutes repartent de zéro quand un envoi avance (un gros envoi peut être
+  coupé plusieurs fois) ou quand il est relancé autrement ; jamais parce qu'un essai du minuteur a échoué.
+- La liste des envois dit « Connexion perdue. L'envoi repartira de lui-même. », au lieu de promettre le seul retour dans l'app.
 
 ## Bilan
 

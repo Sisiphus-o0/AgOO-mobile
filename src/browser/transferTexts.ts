@@ -19,7 +19,7 @@ export function describeUpload(entry: UploadEntry, progress?: UploadProgress): s
   if (entry.state === 'queued') return `En attente, ${destination}`;
   if (entry.failure === 'conflict')
     return `Un fichier du même nom existe déjà dans ${folderTitle(entry.folder)}.`;
-  if (entry.failure === 'network') return "Connexion perdue. Nouvel essai au retour dans l'app.";
+  if (entry.failure === 'network') return "Connexion perdue. L'envoi repartira de lui-même.";
   if (entry.failure === 'unavailable')
     return "Le serveur ne répond pas. Nouvel essai au retour dans l'app.";
   return `Échec : ${entry.error ?? 'erreur inconnue'}`;

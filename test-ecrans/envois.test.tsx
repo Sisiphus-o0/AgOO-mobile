@@ -1,6 +1,7 @@
 // Envois et déconnexion : en mode démo (qui simule un envoi de 3 s), puis avec
 // un compte connecté au faux serveur.
 import { screen } from '@testing-library/react-native';
+import { RETRY_EVERY_MS, RETRY_MAX_MS } from '../src/uploadRetry';
 import { uploadQueue } from '../src/uploads';
 import { USAGE_CHECK_MS } from '../src/usage';
 import { diskFiles, fileContent, network } from './faux-fichiers';
@@ -10,6 +11,7 @@ import {
   answer,
   DEMO_REPLY_MS,
   DEMO_UPLOAD_MS,
+  open,
   pickFiles,
   press,
   question,
@@ -142,6 +144,81 @@ describe('file enregistrée', () => {
     await setAppState('active');
     await advance(1_000);
     expect(pending()).toEqual([]);
+  });
+});
+
+describe('envoi coupé, app restée ouverte', () => {
+  // L'envoi échoue dès sa création (jamais rejouée), puis le serveur répond de
+  // nouveau.
+  async function startCut(reply: () => Promise<never> | { status: number }) {
+    network.upload = sent;
+    await startConnected();
+    server.intercept = (method, path) =>
+      method === 'POST' && path.startsWith('api/tus/') ? reply() : undefined;
+    await pickFiles({ name: 'photo.jpg' });
+    await advance(0);
+    expect(screen.getByText("Un envoi n'a pas abouti")).toBeOnTheScreen();
+    server.intercept = () => undefined;
+  }
+  const noNetwork = () => Promise.reject(new TypeError('Network request failed'));
+  const unavailable = () => ({ status: 503 });
+
+  it.each([
+    ['réseau', noNetwork],
+    ['serveur indisponible', unavailable],
+  ])('%s : repart dès qu’un dossier est relu', async (_name, reply) => {
+    await startCut(reply);
+    await open('Photos');
+    await screen.findByText('plage.jpg');
+    await advance(0);
+    expect(pending()).toEqual([]);
+  });
+
+  it('un dossier illisible ne relance rien', async () => {
+    await startCut(noNetwork);
+    const before = server.calls.length;
+    server.intercept = noNetwork;
+    await open('Photos');
+    await screen.findByText(/Connexion au serveur impossible/);
+    expect(pending()).toEqual(['photo.jpg']);
+    expect(server.calls.slice(before)).toEqual(['GET api/resources/Photos/']);
+  });
+
+  it('réseau : repart seul au bout de 2 min, et le dit', async () => {
+    await startCut(noNetwork);
+    await press(/^Un envoi n'a pas abouti/);
+    expect(screen.getByText("Connexion perdue. L'envoi repartira de lui-même.")).toBeOnTheScreen();
+    await advance(RETRY_EVERY_MS - 1_000);
+    expect(pending()).toEqual(['photo.jpg']);
+    await advance(1_000);
+    expect(pending()).toEqual([]);
+  });
+
+  it('en arrière-plan : attend le retour dans l’app', async () => {
+    await startCut(noNetwork);
+    await setAppState('background');
+    await advance(RETRY_EVERY_MS * 2);
+    expect(pending()).toEqual(['photo.jpg']);
+    await setAppState('active');
+    await advance(0);
+    expect(pending()).toEqual([]);
+  });
+
+  it('serveur indisponible : le minuteur n’y touche pas', async () => {
+    await startCut(unavailable);
+    const before = server.calls.length;
+    await advance(RETRY_MAX_MS);
+    expect(pending()).toEqual(['photo.jpg']);
+    expect(server.calls.slice(before)).toEqual([]);
+  });
+
+  it('toujours coupé : s’arrête au bout de 30 min', async () => {
+    await startCut(noNetwork);
+    server.intercept = noNetwork;
+    const before = server.calls.length;
+    await advance(RETRY_MAX_MS * 3);
+    expect(pending()).toEqual(['photo.jpg']);
+    expect(server.calls.slice(before)).toHaveLength(RETRY_MAX_MS / RETRY_EVERY_MS);
   });
 });
 

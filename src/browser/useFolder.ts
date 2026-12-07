@@ -11,7 +11,8 @@ function byName(a: ResourceItem, b: ResourceItem): number {
 }
 
 // Dossier affiché dans l'explorateur : son contenu, et la navigation.
-export function useFolder(client: AgooApi) {
+// onRead : un dossier vient d'être lu, le serveur répond donc.
+export function useFolder(client: AgooApi, onRead: () => void) {
   const [path, setPath] = useState('');
   const [items, setItems] = useState<ResourceItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -23,6 +24,8 @@ export function useFolder(client: AgooApi) {
   // contenu d'un autre dossier que le dossier en cours.
   const pathRef = useRef(path);
   const loadSeq = useRef(0);
+  const onReadRef = useRef(onRead);
+  onReadRef.current = onRead;
   // Contenu des derniers dossiers ouverts : affiché aussitôt quand on y
   // revient, puis relu sur le serveur (le rafraîchissement se voit en
   // haut de la liste). Lié au client : un nouveau client (nouvelle
@@ -42,6 +45,7 @@ export function useFolder(client: AgooApi) {
     setError(null);
     try {
       const list = await client.listResources(target);
+      onReadRef.current();
       if (!isCurrent()) return;
       list.sort(byName);
       cache.set(target, list);

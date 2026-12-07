@@ -240,11 +240,11 @@ export function isCancelledError(e: unknown): boolean {
   return e instanceof AgooError && e.cancelled === true;
 }
 
-// Erreur passagère pendant l'envoi d'un morceau, après laquelle on
-// redemande au serveur où il en est puis on continue : réseau coupé,
-// envoi inconnu du serveur (404, par exemple après un redémarrage de
-// l'instance), position différente de celle attendue (409), erreur
-// serveur (5xx).
+// Erreur passagère pendant l'envoi d'un morceau ou la reprise d'un envoi,
+// après laquelle on redemande au serveur où il en est puis on continue :
+// réseau coupé, envoi inconnu du serveur (404, par exemple après un
+// redémarrage de l'instance), position différente de celle attendue (409),
+// erreur serveur (5xx).
 function isRecoverableChunkError(e: unknown): boolean {
   if (!(e instanceof AgooError) || e.sessionExpired || e.cancelled) return false;
   if (e.network) return true;
@@ -840,9 +840,10 @@ export class AgooClient implements AgooApi {
   //  3. Après une erreur passagère (réseau coupé, serveur redémarré...),
   //     on demande au serveur la position atteinte (HEAD) et on continue à
   //     partir de là, jusqu'à UPLOAD_RETRY_DELAYS_MS.length essais de
-  //     suite. Si le serveur ne connaît plus l'envoi (instance redémarrée
-  //     après une mise en veille), il est recommencé : le fichier distant
-  //     incomplet est le nôtre, il est remplacé.
+  //     suite ; une demande qui échoue à son tour est un essai raté comme
+  //     un autre. Si le serveur ne connaît plus l'envoi (instance
+  //     redémarrée après une mise en veille), il est recommencé : le
+  //     fichier distant incomplet est le nôtre, il est remplacé.
   async uploadFile(remotePath: string, localUri: string, opts: UploadOptions = {}): Promise<void> {
     this.ensureAuth();
     const tusPath = `api/tus/${encodePath(remotePath)}`;
@@ -858,81 +859,94 @@ export class AgooClient implements AgooApi {
       throw new AgooError('Fichier local introuvable ou illisible.', { cause: e });
     }
 
-    let offset = 0;
-    if (opts.resume) {
-      const state = await this.uploadState(tusPath, remotePath, size);
-      if (state === 'complete') {
-        opts.onProgress?.(size, size);
-        return;
-      }
-      if (state === null) {
-        await this.createUpload(tusPath, size, true);
-      } else {
-        offset = state;
-      }
-    } else {
-      await this.createUpload(tusPath, size, opts.override === true);
-    }
-    opts.onCreated?.();
-    opts.onProgress?.(offset, size);
-
     const url = `${this.rootUrl()}/${tusPath}`;
+    // Position atteinte, ou null s'il faut la demander au serveur.
+    let offset: number | null = null;
+    if (!opts.resume) {
+      // Jamais rejouée : si le serveur l'avait reçue sans que sa réponse
+      // arrive, la seconde donnerait un faux « ce fichier existe déjà ».
+      await this.createUpload(tusPath, size, opts.override === true);
+      opts.onCreated?.();
+      opts.onProgress?.(0, size);
+      offset = 0;
+    }
+
+    // Essais ratés de suite : seul un morceau reçu remet le compte à zéro.
     let failures = 0;
-    // do...while : un fichier vide est tout de même envoyé (un PATCH vide).
-    do {
+    for (;;) {
       checkCancelled(signal);
-      const length = Math.min(this.uploadChunkSize, size - offset);
-      const start = offset;
       try {
-        const reached = await this.withRetries(
-          async (headers) => {
-            const res = await this.transfer.upload(url, localUri, {
-              offset: start,
-              length,
-              headers,
-              signal,
-              onProgress: (sent) => opts.onProgress?.(start + Math.min(sent, length), size),
-            });
-            return { status: res.status, value: res.uploadOffset };
-          },
-          {
-            // Content-Type fixé explicitement : le corps est envoyé tel
-            // quel, sans type MIME déduit du fichier — un type
-            // "image/png" à la place de application/offset+octet-stream
-            // faisait répondre 415 au serveur.
-            headers: {
-              'Content-Type': 'application/offset+octet-stream',
-              'Tus-Resumable': '1.0.0',
-              'Upload-Offset': String(start),
-            },
-            signal,
-          }
-        );
-        offset =
-          reached !== undefined && reached > start && reached <= size ? reached : start + length;
+        if (offset === null) {
+          const reached = await this.resumeUpload(tusPath, remotePath, size, signal);
+          opts.onCreated?.();
+          opts.onProgress?.(reached === 'complete' ? size : reached, size);
+          if (reached === 'complete') return;
+          offset = reached;
+        }
+        offset = await this.sendChunk(url, localUri, offset, size, opts);
         failures = 0;
         opts.onProgress?.(offset, size);
+        // Vérifié après l'envoi d'un morceau : un fichier vide est tout de
+        // même envoyé (un PATCH vide).
+        if (offset >= size) return;
       } catch (e) {
         checkCancelled(signal);
         if (!isRecoverableChunkError(e) || failures >= this.uploadRetryDelaysMs.length) throw e;
         await delay(this.uploadRetryDelaysMs[failures], signal);
         failures += 1;
-        checkCancelled(signal);
-        const state = await this.uploadState(tusPath, remotePath, size);
-        if (state === 'complete') {
-          offset = size;
-          opts.onProgress?.(size, size);
-          break;
-        }
-        if (state === null) {
-          await this.createUpload(tusPath, size, true);
-          offset = 0;
-        } else {
-          offset = state;
-        }
-        opts.onProgress?.(offset, size);
+        offset = null;
       }
-    } while (offset < size);
+    }
+  }
+
+  // Envoie le morceau qui commence à `start` et rend la position atteinte.
+  private async sendChunk(
+    url: string,
+    localUri: string,
+    start: number,
+    size: number,
+    { onProgress, signal }: UploadOptions
+  ): Promise<number> {
+    const length = Math.min(this.uploadChunkSize, size - start);
+    const reached = await this.withRetries(
+      async (headers) => {
+        const res = await this.transfer.upload(url, localUri, {
+          offset: start,
+          length,
+          headers,
+          signal,
+          onProgress: (sent) => onProgress?.(start + Math.min(sent, length), size),
+        });
+        return { status: res.status, value: res.uploadOffset };
+      },
+      {
+        // Content-Type fixé explicitement : le corps est envoyé tel quel,
+        // sans type MIME déduit du fichier — un type "image/png" à la place
+        // de application/offset+octet-stream faisait répondre 415 au serveur.
+        headers: {
+          'Content-Type': 'application/offset+octet-stream',
+          'Tus-Resumable': '1.0.0',
+          'Upload-Offset': String(start),
+        },
+        signal,
+      }
+    );
+    return reached !== undefined && reached > start && reached <= size ? reached : start + length;
+  }
+
+  // D'où continuer un envoi déjà créé, ou 'complete' s'il est arrivé en
+  // entier. Inconnu du serveur, il est recréé et repart de zéro.
+  private async resumeUpload(
+    tusPath: string,
+    remotePath: string,
+    size: number,
+    signal?: AbortSignal
+  ): Promise<number | 'complete'> {
+    const state = await this.uploadState(tusPath, remotePath, size);
+    if (state !== null) return state;
+    checkCancelled(signal);
+    await this.createUpload(tusPath, size, true);
+    return 0;
   }
 
   // Création de l'envoi (POST TUS).

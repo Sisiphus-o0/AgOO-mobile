@@ -14,8 +14,7 @@ import type { AgooApi } from './agoo';
 
 export type UploadState = 'queued' | 'running' | 'failed';
 // Cause d'un échec : réseau coupé ou serveur indisponible (nouvel essai
-// automatique au retour dans l'app), fichier déjà présent (proposer de le
-// remplacer), autre.
+// automatique), fichier déjà présent (proposer de le remplacer), autre.
 export type UploadFailure = 'network' | 'unavailable' | 'conflict' | 'error';
 
 export type UploadEntry = {
@@ -256,11 +255,12 @@ export class TransferQueue {
   }
 
   // Remet en file les envois coupés par le réseau ou par un serveur
-  // indisponible (retour dans l'app, nouvelle connexion).
-  retryNetworkFailures(): void {
-    if (!this.entries.some(restartsAlone)) return;
+  // indisponible (retour dans l'app, nouvelle connexion, dossier relu), ou
+  // seulement ceux que `which` désigne (voir uploadRetry.ts).
+  retryNetworkFailures(which: (entry: UploadEntry) => boolean = restartsAlone): void {
+    if (!this.entries.some(which)) return;
     this.entries = this.entries.map((e) =>
-      restartsAlone(e) ? { ...e, state: 'queued', failure: undefined, error: undefined } : e
+      which(e) ? { ...e, state: 'queued', failure: undefined, error: undefined } : e
     );
     this.commit();
     this.pump();
