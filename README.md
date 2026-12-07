@@ -103,7 +103,7 @@ Actif uniquement si **« Verrouiller avec l'empreinte ou le visage »** est coch
 
 L'écran verrouillé recouvre l'app sans la fermer : le dossier ouvert est conservé et les envois continuent. Il propose aussi « Se déconnecter ». Quand l'app passe en arrière-plan, son contenu est masqué pour l'aperçu du sélecteur d'apps.
 
-Délais : `src/lockPolicy.ts` (testés dans `test/lock.test.ts`). Déverrouillage : relecture des identifiants protégés (`verifyBiometricUnlock()`, `src/storage.ts`), sans dépendance supplémentaire.
+Délais : `src/lockPolicy.ts` (testés dans `test/lock.test.ts`). Déverrouillage : relecture des identifiants protégés (`verifyBiometricUnlock()`, `src/credentials.ts`, testé), sans dépendance supplémentaire.
 
 Limites : le masquage dans le sélecteur d'apps est fait au mieux (sur Android, la capture peut être prise avant le masquage ; seul `FLAG_SECURE`, qui bloque aussi les captures d'écran, le garantit). Les menus ouverts sont fermés au verrouillage, mais une alerte native déjà affichée (confirmation de suppression...) peut rester visible au-dessus.
 
@@ -157,7 +157,8 @@ src/
 ├── uploads.ts               File d'envois branchée sur l'appareil (fichiers, enregistrement, hooks)
 ├── transferNotification.ts  Notification de transfert Android (no-op sans le module natif)
 ├── mockClient.ts            Client de démonstration en mémoire (MockAgooClient)
-├── storage.ts               Persistance SecureStore + option biométrique
+├── credentials.ts           Identifiants enregistrés : logique (protection, échecs), sans dépendance native
+├── storage.ts               Identifiants branchés sur SecureStore + détection de la biométrie
 ├── loginForm.ts             Règles du formulaire de connexion (lien, mot de passe enregistré)
 ├── preferences.ts           Préférences non sensibles (apparence, autorisation de notification déjà demandée)
 ├── lockPolicy.ts            Règles du verrouillage automatique (délais)
@@ -184,6 +185,7 @@ test/
 ├── transferQueue.test.ts    Tests de la file d'envois (faux client, faux stockage)
 ├── loginForm.test.ts        Tests du formulaire de connexion
 ├── usage.test.ts            Tests de l'espace de stockage (réponse du serveur, jauges)
+├── credentials.test.ts      Tests des identifiants enregistrés (faux trousseau)
 └── lock.test.ts             Tests des règles de verrouillage
 ```
 
@@ -272,7 +274,8 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 ### Publication
 
 - [x] Tests automatisés du client API, de la file d'envois, des règles de verrouillage et du formulaire de connexion (`npm test`).
-- [ ] Tests automatisés du stockage et des écrans.
+- [x] Tests automatisés du stockage des identifiants (`test/credentials.test.ts` : protection des entrées, échec d'enregistrement, déverrouillage).
+- [ ] Tests automatisés des écrans (demande un environnement React Native de test, absent aujourd'hui).
 - [x] Icônes de l'app : piste B « Le casier » ; les pistes A et C restent disponibles (voir [docs/logo](docs/logo/README.md)).
 - [x] Écran de démarrage, clair et sombre, avec le logo.
 - [x] APK Android de test construit par GitHub Actions (signé avec la clé de debug).
