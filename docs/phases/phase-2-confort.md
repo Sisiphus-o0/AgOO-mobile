@@ -1,0 +1,200 @@
+# Phase 2 — Confort : plusieurs fichiers d'un coup, et les retrouver
+
+> **Statut** : 📝 écrite le 07/12/2026, à lancer
+> **Lancer** : `/clear`, puis `/goal lis et applique docs/phases/phase-2-confort.md ; le goal est fini quand chaque lot est ✅, ⚠️ ou « pas commencé » et que le bilan est poussé (un lot ⚠️ compte comme fini, rien n'attend de réponse de ma part)`
+>
+> **Chaque lot se termine par** : tests → factoriser → sous-agent `/simplify` → la barrière verte (plus bas) → relecture de
+> confidentialité → lot coché et journal → commit et push sur `master`.
+> Règles complètes : `CLAUDE.md`, section « Phases lancées en goal ».
+
+## Objectif
+
+| Point | Lots |
+| --- | --- |
+| 1. **Réparer la reprise des envois** : une coupure de quelques secondes ne met plus un envoi en échec | 1 |
+| 2. **Sélection multiple** : rappeler, supprimer ou enregistrer plusieurs fichiers d'un coup | 3, 4 et 5 |
+| 3. **Recherche et tri** dans un dossier | 2 |
+| 4. **Petits défauts** vus en phase 1 | 6 |
+| 5. **Ménage** : `src/agoo.ts` (1 071 lignes) découpé | 7 |
+
+La recherche passe **avant** la sélection : « Tout sélectionner » ne doit prendre que ce qui est à l'écran, il faut donc d'abord savoir
+ce qui y est.
+
+**Tout se fait ici**, sans téléphone, sans le vrai serveur agOO et sans réponse. Une réserve : le lot 5 écrit dans un dossier du
+téléphone, ce que des tests ne peuvent qu'imiter. Il est à part, pour ne rien abîmer d'autre s'il se trompe.
+
+## Règles contre les boucles (elles passent avant tout le reste)
+
+1. **Première commande : `date`**, notée en tête du journal. Puis `date` au début et à la fin de chaque lot.
+2. **Limite de 4 h** : après début + 4 h, aucun nouveau lot ne commence, sauf le lot 8. Les lots restants sont marqués
+   « pas commencé » et comptent comme finis.
+3. **Un lot : 1 h au plus**, relecture comprise. Passé ce temps, ce qui est vert est commité, le reste va au journal, le lot
+   est ⚠️.
+4. **Un problème : 3 approches au plus**, puis ⚠️ et lot suivant. On ne revient jamais sur un lot ⚠️ pendant le goal.
+5. **Dépendances** : les lots 4 et 5 demandent le lot 3 ✅, sinon ils sont ⚠️ d'office. Si le lot 2 est ⚠️, le lot 3 se fait quand
+   même, sur la liste entière du dossier. Les autres lots sont indépendants.
+6. **`timeout` sur toute commande longue** : `npm ci` 5 min, la barrière 10 min, la CI 20 min. Ni `sleep` en boucle, ni
+   `/loop`, ni cron.
+7. **La CI** part à chaque push sur `master` et **annule la précédente**. On ne l'attend qu'une fois : après le **dernier push de
+   code**, quel que soit le lot, et **avant** tout push du lot 8 (`timeout 590 gh run watch <id> --exit-status`, deux fois au plus).
+   3 corrections au plus si elle est rouge, puis ⚠️ et le bilan dit pourquoi.
+8. **Le sous-agent `/simplify`** travaille seul (le skill propose d'en lancer d'autres : non), 10 min au plus, sans commit.
+9. **Une fois le bilan poussé et les preuves affichées, s'arrêter net.**
+
+## Point de départ (07/12/2026)
+
+- `master` à `2484f83` : 272 tests Node, 121 tests d'écran, types et lint verts, CI verte. Une seule branche, aucune PR ouverte.
+- `node_modules` manquant : `timeout 300 npm ci`.
+- **La barrière** : `timeout 600 sh -c 'npm run typecheck && npm run lint && npm test'`. Le lint ne tolère aucun avertissement.
+- **Le principe à garder** : la logique nouvelle va dans un module sans dépendance native, testé avec Node (`src/sheets.ts`,
+  `src/download.ts`... en sont des exemples), puis branché ailleurs.
+- **Les tests d'écran** (`test-ecrans/`) passent par `App` et par les textes visibles. `outils.tsx` a de quoi ouvrir, toucher, avancer
+  l'horloge, répondre à une question ; `faux-serveur.ts` et `faux-fichiers.ts` font échouer ce qu'un test n'a pas prévu.
+- **Une feuille à la fois** (`src/sheets.ts`) : toute question passe par `sheets.ask`, toute nouvelle feuille s'ajoute à `SheetName`.
+  Jamais d'`Alert.alert`.
+- `AGENTS.md` : lire la doc d'Expo **v57** avant d'écrire du code qui touche à Expo.
+
+## Hors périmètre (et pourquoi)
+
+- **Décisions du propriétaire du dépôt** : SDK 58, épinglage de certificat, `FLAG_SECURE`, ne plus enregistrer le mot de passe,
+  identifiants d'app, EAS et stores, Expo Router.
+- **Demande le vrai serveur** : créer ou renommer un dossier, annuler un rappel, changer la requête de déplacement, **trier par date**
+  (le client de référence ne documente aucune date dans la liste), chercher dans tout l'espace.
+- **Déplacer plusieurs fichiers** : le déplacement est encore expérimental (README, « Limites connues »).
+- **Sélectionner un dossier** : le supprimer effacerait tout son contenu.
+- **Partager plusieurs fichiers à la fois** : `expo-sharing` n'en accepte qu'un. D'où l'enregistrement dans un dossier (lot 5).
+- Du code natif (Kotlin, Swift), une nouvelle dépendance, une retouche visuelle : les écrans nouveaux reprennent les composants, les
+  couleurs et les espacements de `src/ui` et `src/theme.ts`.
+
+## Lots
+
+- [ ] **Lot 1 — La reprise des envois, réparée**
+  - Le problème, reproduit le 07/12 : après une coupure pendant un morceau, `uploadFile` attend 2 s puis demande au serveur où il en
+    est. Cette demande est faite **dans le `catch`** : si le réseau est encore coupé, son erreur sort aussitôt. L'envoi échoue au premier
+    essai, pas au cinquième.
+  - Une erreur passagère (`isRecoverableChunkError`) pendant cette demande, ou pendant la recréation qui peut suivre, compte comme un
+    essai raté : on passe à l'attente suivante. Toujours 5 essais de suite au plus ; un morceau reçu remet le compteur à zéro. Une
+    annulation, une session perdue ou un refus (403, 413...) sortent tout de suite, comme aujourd'hui.
+  - Même règle au début d'un envoi **repris** (`resume`). **Pas** à la création d'un envoi neuf : si le serveur l'avait reçue sans que sa
+    réponse arrive, la refaire donnerait un faux « ce fichier existe déjà ».
+  - **App restée ouverte** : aujourd'hui, un envoi coupé ne repart qu'au retour dans l'app. Il repart aussi dès que l'explorateur a relu un
+    dossier avec succès, et, pour une coupure **réseau** seulement, toutes les 2 min, app au premier plan, 30 min au plus. Le minuteur ne
+    relance pas un envoi « serveur indisponible » : il réveillerait le serveur en boucle.
+  - Tests : coupure qui dure 1, 4 et 5 essais ; pendant la demande, pendant la recréation, au début d'une reprise ; compteur remis à
+    zéro ; création neuve non rejouée ; minuteur (2 min, 30 min, arrière-plan, rien à relancer) ; aucune boucle.
+
+- [ ] **Lot 2 — Chercher et trier dans un dossier**
+  - Un module sans dépendance (`src/folderView.ts`, par exemple) reçoit la liste du dossier et rend ce qu'il faut afficher.
+  - **Chercher** : une loupe dans l'en-tête ouvre un champ « Rechercher dans ce dossier ». Sans majuscules ni accents (« ete » trouve
+    « Été »), mots dans n'importe quel ordre, dossiers compris. Changer de dossier l'efface ; le bouton retour d'Android le ferme avant de
+    remonter d'un dossier.
+  - **Trier** : menu ⋯ › « Trier et filtrer ». Par nom (par défaut) ou par taille, du plus gros au plus petit. Dossiers toujours en tête,
+    nombres dans l'ordre (« photo2 » avant « photo10 »). **Comparaison écrite à la main** (accents retirés, chiffres comparés en
+    nombres), sans les options de `localeCompare` ni `Intl` : Node les connaît, le moteur du téléphone (Hermes) pas toujours, et les
+    tests n'en diraient rien. Le tri est enregistré dans les préférences ; celles d'avant restent lisibles.
+  - **Filtrer par état** : tous, disponibles, archivés, rappel en cours. Les dossiers restent visibles. Jamais enregistré, et effacé en
+    changeant de dossier : un fichier caché par un oubli passerait pour perdu. Un filtre actif se voit, avec de quoi l'enlever.
+  - Rien ne correspond : le dire, au lieu de « Ce dossier est vide ».
+  - **Piège** : le choix de fichiers à envoyer (`useFilePicker`) compare leurs noms à la liste du dossier, pour proposer de remplacer. Il
+    lui faut la liste **entière**, pas celle affichée.
+  - Tests : accents, mots, nombres, tailles égales ; chaque filtre ; préférences anciennes ou illisibles ; le piège ci-dessus ; retour et
+    changement de dossier.
+
+- [ ] **Lot 3 — Sélectionner plusieurs fichiers, et les rappeler**
+  - **Entrer** : un appui long sur un fichier, ou menu ⋯ › « Sélectionner des fichiers ». **Sortir** : « Annuler », le bouton retour
+    d'Android, un changement de dossier ou le verrouillage.
+  - L'en-tête dit combien de fichiers sont choisis et propose « Tout sélectionner ». Les lignes deviennent des cases à cocher, annoncées
+    comme telles aux lecteurs d'écran. Les dossiers ne se choisissent ni ne s'ouvrent. Les actions remplacent « Envoyer ».
+  - **Règle de sûreté** : un fichier qui n'est plus à l'écran (recherche, filtre, liste relue) sort de la sélection. On n'agit jamais sur
+    ce qu'on ne voit pas.
+  - Un module sans dépendance fait l'action fichier par fichier, **l'un après l'autre**, en suivant l'avancement (« 3 sur 10 »). Une erreur
+    sur un fichier n'arrête pas les autres ; un réseau coupé, un serveur indisponible ou une session perdue arrête tout. La déconnexion
+    aussi. À la fin : combien ont réussi, combien non. Ceux qui ont échoué restent choisis.
+  - **Rappeler** ne prend que les fichiers archivés. Comme un rappel ne s'annule pas, il demande confirmation, avec leur nombre et leur
+    taille, et prévient s'ils ne tiennent pas dans le cache (le calcul des envois, `src/usage.ts`).
+  - Tests : entrer et sortir de chaque façon ; « Tout sélectionner » avec un filtre ; fichier disparu ; réussite, échec d'un seul, arrêt
+    sur coupure, déconnexion au milieu ; verrouillage pendant la question ; rien de choisi.
+
+- [ ] **Lot 4 — Supprimer la sélection** (demande le lot 3 ✅)
+  - Une question, destructive : le nombre, les cinq premiers noms et « et 12 autres », et que c'est définitif. Au verrouillage, elle vaut
+    « Annuler ».
+  - Ce qui est supprimé est **exactement** la liste annoncée par la question, figée à ce moment-là : ni plus, même si la liste change
+    pendant qu'elle est ouverte. **Jamais un dossier** : vérifié une dernière fois avant chaque requête.
+  - Un fichier déjà absent (404) compte comme supprimé. Les gardes du lot 3 s'appliquent ; le dossier et l'espace sont relus à la fin.
+  - Tests : les requêtes envoyées, une à une, égales à la liste annoncée ; liste changée pendant la question ; dossier glissé dans la
+    sélection : aucune requête ; 404 ; arrêt sur coupure au milieu ; refus et verrouillage : aucune requête.
+
+- [ ] **Lot 5 — Enregistrer la sélection sur le téléphone** (demande le lot 3 ✅)
+  - « Enregistrer » demande un dossier du téléphone (`Directory.pickDirectoryAsync`), puis télécharge les fichiers disponibles l'un après
+    l'autre, par le `DownloadManager` : un seul téléchargement à la fois reste la règle. Bandeau et notification : « 2 sur 5 » et
+    l'avancement ; « Annuler » arrête tout, ce qui est déjà enregistré reste.
+  - Chaque fichier arrive dans le cache sous son nom définitif, est copié dans le dossier choisi (`copy`, **pas** `copySync`, qui
+    bloquerait l'écran), puis effacé du cache. **Jamais d'écrasement** : les noms pris se lisent avec `dossier.list()`, et l'on enregistre
+    « rapport (1).pdf ».
+  - Lu dans le code natif le 07/12, à respecter :
+    - sur Android, le dossier choisi est une adresse `content://` : un chemin construit (`new File(dossier, nom)`) n'y mène pas. On copie
+      vers **le dossier lui-même** (`fichier.copy(dossier)`) ;
+    - ne pas passer par `createFile` : sans type, il vaut `text/plain`, et Android peut ajouter « .txt » au nom ;
+    - annuler le sélecteur **rejette** la promesse : aucun message alors. Copier sur un nom pris échoue, sans écraser.
+  - App verrouillée au milieu : l'enregistrement continue, rien ne s'ouvre. « Télécharger et partager » un seul fichier ne change pas.
+  - Tests : `faux-fichiers.ts` étendu, avec un dossier choisi qui **refuse un chemin construit**, comme Android ; noms pris, noms à
+    assainir (`safeLocalFileName`) ; sélecteur annulé ; copie refusée (disque plein) ; annulation au milieu ; déconnexion ; verrouillage ;
+    rien ne reste dans le cache.
+  - « Limites connues » du README : jamais essayé sur un téléphone.
+
+- [ ] **Lot 6 — Petits défauts**
+  - **Lien invalide** : aujourd'hui, le bouton « Se connecter » est grisé sans dire pourquoi, et le message prévu ne peut pas s'afficher.
+    Dire ce qui ne va pas sous le champ, une fois qu'on l'a quitté.
+  - **Trousseau en panne** : `hasSavedConfig` au démarrage et `clearConfig` à la déconnexion peuvent échouer sans être rattrapés. Le
+    premier cas laisse une roue qui tourne sans fin, le second un écran vide. Revenir à l'écran de connexion ; si les identifiants n'ont
+    pas pu être effacés, **le dire**.
+  - **Sélecteur de fichiers** : s'il échoue, ou si l'on touche deux fois « Envoyer », rien ne le rattrape. Un seul à la fois, et un message.
+  - **Taille arrondie** : 1 048 500 octets s'affichent « 1024 Ko » au lieu de « 1,0 Mo ».
+  - **Suivi de synchronisation** : une lecture de plus de 30 s suivie d'un aller-retour hors de l'app en lance une seconde.
+  - Chaque défaut est d'abord vu échouer dans un test.
+
+- [ ] **Lot 7 — `src/agoo.ts` découpé**
+  - Moins de 500 lignes par fichier : erreurs et messages, chemins et noms, redirections, envois. La classe `AgooClient` en fait à elle
+    seule 610 : ses envois sortent en fonctions, qui reçoivent ce dont elles ont besoin (`request`, `withRetries`). `src/agoo.ts` reste la porte d'entrée : **aucun import de l'app ni des tests ne change**. Aucun changement de comportement : les tests
+    passent sans être modifiés.
+  - Essayé le 07/12 : Node charge ces fichiers sans rien ajouter si les imports entre eux portent l'extension (`from './erreurs.ts'`), avec
+    `"allowImportingTsExtensions": true` dans `tsconfig.json`. Types, lint, Node 26, Jest et Metro passent. La CI le dira pour Node 22 (règle 7).
+
+- [ ] **Lot 8 — Documentation, bilan**
+  - README (fonctions, architecture, limites, cases cochées) ; le bilan, avec le résultat de la CI.
+
+## Contraintes propres à cette phase
+
+- **Ne jamais contacter un vrai serveur agOO.** Les tests utilisent `agoo.example.com` et des comptes inventés.
+- **Messages** : en français, tutoiement, **sans URL ni texte d'erreur système**.
+- **`BrowserScreen.tsx` reste sous 500 lignes** (493 aujourd'hui) : ce qui est nouveau va dans `src/browser/`.
+- **La démo suit** : chaque nouveauté s'y essaie, avec assez de fichiers fictifs pour que la recherche et la sélection aient un sens.
+- **Aucun test existant affaibli ou supprimé** pour passer. Un test qui tournerait sans fin en cas de régression est à réécrire.
+- Les données enregistrées par la version d'avant (identifiants, préférences, file d'envois) restent lisibles.
+
+## Fini quand
+
+- Chaque lot est ✅, ⚠️ (raison au journal) ou « pas commencé » (limite de 4 h).
+- La CI du dernier push de code a tourné (verte, ou ⚠️ avec la raison).
+- Le journal et le bilan sont remplis et poussés.
+- La fin affiche `date`, la sortie de la barrière, `git status -sb` et `git log --oneline` des commits du goal.
+
+Rien d'autre : pas de question, pas de reprise d'un lot ⚠️.
+
+## À tester par toi après le goal
+
+Quand tu pourras, avec l'APK de la CI (onglet **Actions › APK Android**). Rien n'attend ces essais.
+
+- **En démo** : chercher un fichier, filtrer les archivés, tout sélectionner, rappeler ; supprimer deux fichiers ; en enregistrer deux
+  dans un dossier du téléphone, deux fois de suite : quatre fichiers, lisibles, avec leur bonne extension.
+- **Avec un vrai compte, sur des fichiers sans valeur** : couper le réseau 10 s pendant un gros envoi (il doit continuer seul) ; rappeler
+  deux fichiers, synchroniser.
+
+## Journal du goal
+
+_Rempli pendant le goal : heures, choix faits seul, écarts au plan, blocages._
+
+## Bilan
+
+_Rempli à la fin : ce qui est fait, ce qui reste, les choix faits seul, les questions, les remarques pour la phase suivante, l'état
+des lieux du dépôt._
