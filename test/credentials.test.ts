@@ -155,4 +155,20 @@ describe('lecture et déverrouillage', () => {
     assert.equal(items.size, 0);
     assert.equal(await store.hasSavedConfig(), false);
   });
+
+  it('effacement des identifiants impossible : le dit, et efface quand même le drapeau', async () => {
+    const { keychain, items } = fakeKeychain();
+    const store = createCredentialStore(keychain, DEVICE_ONLY);
+    await store.saveConfig(CFG, true);
+    const erase = keychain.deleteItemAsync;
+    const broken = new Error('Could not delete');
+    keychain.deleteItemAsync = async (key, options) => {
+      if (key === CONFIG_KEY) throw broken;
+      return erase(key, options);
+    };
+    await assert.rejects(store.clearConfig(), (e) => e === broken);
+    // Sans lui, l'app ne se reconnecte plus seule au prochain démarrage.
+    assert.deepEqual([...items.keys()], [CONFIG_KEY]);
+    assert.equal(await store.hasSavedConfig(), false);
+  });
 });

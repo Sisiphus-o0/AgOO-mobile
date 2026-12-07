@@ -121,9 +121,11 @@ export function createCredentialStore(keychain: Keychain, deviceOnlyAccess: numb
     if (!raw) throw new UnlockError('Identifiants introuvables : reconnecte-toi.');
   }
 
+  // Rejette si les identifiants n'ont pas pu être effacés. Le drapeau d'abord,
+  // au mieux : sans lui, l'app ne se reconnecte plus seule, même dans ce cas.
   async function clearConfig(): Promise<void> {
+    await keychain.deleteItemAsync(BIOMETRIC_FLAG_KEY).catch(() => {});
     await keychain.deleteItemAsync(CONFIG_KEY);
-    await keychain.deleteItemAsync(BIOMETRIC_FLAG_KEY);
   }
 
   return {

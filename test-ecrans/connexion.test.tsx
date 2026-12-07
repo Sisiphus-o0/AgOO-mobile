@@ -1,10 +1,11 @@
 // Écran de connexion : lien, mot de passe, session expirée.
-import { act, screen } from '@testing-library/react-native';
+import { act, fireEvent, screen } from '@testing-library/react-native';
 import type { AgooClient } from '../src/agoo';
 import * as files from '../src/files';
+import { LOCK_AFTER_IDLE_MS } from '../src/lockPolicy';
 import { CONFIG, LINK, loginCount, server } from './faux-serveur';
-import { hasCredentials, saveCredentials } from './faux-trousseau';
-import { advance, open, press, startApp, startConnected, tap, type } from './outils';
+import { broken, hasCredentials, saveCredentials, sensor } from './faux-trousseau';
+import { advance, answer, open, press, startApp, startConnected, tap, type } from './outils';
 
 // Tout ce qui est affiché, propriétés comprises.
 function everything(): string {
@@ -61,6 +62,128 @@ describe('formulaire', () => {
     await press('Se connecter');
     expect(await screen.findByText('notes.txt')).toBeOnTheScreen();
     expect(hasCredentials()).toBe(true);
+  });
+});
+
+describe('lien invalide', () => {
+  const leave = () => fireEvent(screen.getByLabelText('Lien personnel'), 'blur');
+  const START = /^Le lien doit commencer par https:\/\//;
+  const INCOMPLETE = /^Ce lien est incomplet/;
+
+  it.each([
+    ['agoo.example.com/alice', START],
+    ['http://agoo.example.com/alice', START],
+    ['bonjour', START],
+    ['https://agoo.example.com', INCOMPLETE],
+    ['https://agoo.example.com/', INCOMPLETE],
+  ])('« %s » : dit pourquoi, une fois le champ quitté', async (link, reason) => {
+    await startApp();
+    await fill(link, CONFIG.login, CONFIG.password);
+    expect(screen.queryByText(reason)).toBeNull();
+    await leave();
+    expect(screen.getByText(reason)).toBeOnTheScreen();
+    expect(connectButton()).toBeDisabled();
+    // Corrigé : le message s'en va aussitôt.
+    await type('Lien personnel', LINK);
+    expect(screen.queryByText(reason)).toBeNull();
+    expect(connectButton()).toBeEnabled();
+  });
+
+  it.each(['', '  ', LINK, ` ${LINK}/ `])('« %s » : rien à redire', async (link) => {
+    await startApp();
+    await type('Lien personnel', link);
+    await leave();
+    expect(screen.queryByText(START)).toBeNull();
+    expect(screen.queryByText(INCOMPLETE)).toBeNull();
+  });
+});
+
+describe('trousseau en panne', () => {
+  const UNREADABLE = /identifiants enregistrés n'ont pas pu être lus/;
+  const NOT_ERASED = /identifiants n'ont pas pu être effacés de cet appareil/;
+
+  it('au démarrage : l’écran de connexion, pas une roue sans fin', async () => {
+    saveCredentials(CONFIG);
+    broken.read = () => true;
+    await startApp();
+    expect(await screen.findByText(UNREADABLE)).toBeOnTheScreen();
+    expect(screen.queryByText(/SecureStore/)).toBeNull();
+    // Remis d'aplomb, on se connecte.
+    broken.read = () => false;
+    await fill(LINK, CONFIG.login, CONFIG.password);
+    await press('Se connecter');
+    expect(await screen.findByText('notes.txt')).toBeOnTheScreen();
+  });
+
+  it.each([1, 2, 3, 4])(
+    'à la lecture n° %i du démarrage : jamais de roue sans fin',
+    async (nth) => {
+      let reads = 0;
+      saveCredentials(CONFIG, true);
+      broken.read = () => ++reads === nth;
+      await startApp();
+      await advance(1_000);
+      expect(screen.getAllByRole('button').length).toBeGreaterThan(0);
+      expect(screen.queryByText('notes.txt')).toBeNull();
+    }
+  );
+
+  it('à la déconnexion : l’écran de connexion, qui dit que rien n’a été effacé', async () => {
+    await startConnected();
+    broken.erase = () => true;
+    await press('Menu');
+    await press('Se déconnecter');
+    expect(await screen.findByText(NOT_ERASED)).toBeOnTheScreen();
+    expect(screen.queryByText(/SecureStore/)).toBeNull();
+    expect(hasCredentials()).toBe(true);
+    // Le remède proposé marche.
+    broken.erase = () => false;
+    await fill(LINK, CONFIG.login, CONFIG.password);
+    await press('Se connecter');
+    await screen.findByText('notes.txt');
+    await press('Menu');
+    await press('Se déconnecter');
+    expect(await screen.findByText('Se connecter')).toBeOnTheScreen();
+    expect(screen.queryByText(NOT_ERASED)).toBeNull();
+    expect(hasCredentials()).toBe(false);
+  });
+
+  it('en changeant de compte depuis l’écran verrouillé : pareil', async () => {
+    saveCredentials(CONFIG, true);
+    sensor.accepts = false;
+    await startApp();
+    broken.erase = () => true;
+    await press('Utiliser un autre compte');
+    await answer('Utiliser un autre compte');
+    expect(await screen.findByText(NOT_ERASED)).toBeOnTheScreen();
+  });
+
+  it.each([
+    ['en panne', true],
+    ['réussie', false],
+  ])('session perdue, puis verrou, puis déconnexion %s : rien de périmé', async (_n, fails) => {
+    await startConnected({ biometric: true });
+    server.sessionLost = true;
+    await open('Photos');
+    await screen.findByText(/Session expirée/);
+    await advance(LOCK_AFTER_IDLE_MS);
+    broken.erase = () => fails;
+    await press('Se déconnecter');
+    await answer('Se déconnecter');
+    await advance(0);
+    expect(screen.queryAllByText(NOT_ERASED)).toHaveLength(fails ? 1 : 0);
+    expect(screen.queryByText(/Session expirée/)).toBeNull();
+    expect(screen.getByLabelText('Lien personnel')).toHaveDisplayValue('');
+  });
+
+  it('à la déconnexion depuis l’écran verrouillé : pareil', async () => {
+    await startConnected({ biometric: true });
+    await advance(LOCK_AFTER_IDLE_MS);
+    broken.erase = () => true;
+    await press('Se déconnecter');
+    await answer('Se déconnecter');
+    expect(await screen.findByText(NOT_ERASED)).toBeOnTheScreen();
+    expect(screen.queryByText('agOO est verrouillé')).toBeNull();
   });
 });
 

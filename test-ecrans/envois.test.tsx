@@ -1,6 +1,7 @@
 // Envois et déconnexion : en mode démo (qui simule un envoi de 3 s), puis avec
 // un compte connecté au faux serveur.
-import { screen } from '@testing-library/react-native';
+import { act, screen } from '@testing-library/react-native';
+import * as DocumentPicker from 'expo-document-picker';
 import { RETRY_EVERY_MS, RETRY_MAX_MS } from '../src/uploadRetry';
 import { uploadQueue } from '../src/uploads';
 import { USAGE_CHECK_MS } from '../src/usage';
@@ -55,6 +56,42 @@ describe('envoi', () => {
     await advance(DEMO_UPLOAD_MS);
     expect(pending()).toEqual([]);
     expect(screen.getByRole('button', { name: 'inventaire.csv, 1000 o' })).toBeOnTheScreen();
+  });
+});
+
+describe('sélecteur de fichiers', () => {
+  const SEND = 'Envoyer des fichiers dans ce dossier';
+  const picker = jest.mocked(DocumentPicker.getDocumentAsync);
+
+  it('en panne : le dit, sans texte du système, et l’on peut réessayer', async () => {
+    await startDemo();
+    picker.mockRejectedValueOnce(new Error('No Activity found to handle Intent'));
+    await press(SEND);
+    await advance(0);
+    expect(question()?.title).toBe('Impossible de choisir un fichier');
+    expect(question()?.message).not.toMatch(/Activity/);
+    await answer('OK');
+    await pickFiles({ name: 'photo.jpg' });
+    await advance(DEMO_REPLY_MS);
+    expect(pending()).toEqual(['photo.jpg']);
+  });
+
+  it('touché deux fois : un seul s’ouvre, sans message', async () => {
+    await startDemo();
+    picker.mockClear();
+    // Comme le vrai : il refuse de s'ouvrir une seconde fois.
+    let close!: (result: { canceled: true; assets: null }) => void;
+    picker.mockReturnValueOnce(new Promise((resolve) => (close = resolve)));
+    picker.mockRejectedValueOnce(new Error('Different document picking in progress.'));
+    await press(SEND);
+    await press(SEND);
+    await advance(0);
+    expect(picker).toHaveBeenCalledTimes(1);
+    expect(question()).toBeNull();
+    await act(async () => close({ canceled: true, assets: null }));
+    picker.mockReset().mockResolvedValue({ canceled: true, assets: null });
+    await press(SEND);
+    expect(picker).toHaveBeenCalledTimes(1);
   });
 });
 

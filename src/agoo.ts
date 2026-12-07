@@ -1083,10 +1083,13 @@ export function formatBytes(n: number): string {
   const units = ['o', 'Ko', 'Mo', 'Go', 'To'];
   let v = n;
   let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
+  // Valeur arrondie avant de choisir l'unité : 1 048 500 octets font
+  // « 1,0 Mo », et non « 1024 Ko ».
+  while (Math.round(v) >= 1024 && i < units.length - 1) {
     v /= 1024;
     i += 1;
   }
+  const decimals = i === 0 || Number(v.toFixed(1)) >= 10 ? 0 : 1;
   // Virgule décimale, à la française : « 7,4 Go ».
-  return `${v.toFixed(v >= 10 || i === 0 ? 0 : 1).replace('.', ',')} ${units[i]}`;
+  return `${v.toFixed(decimals).replace('.', ',')} ${units[i]}`;
 }

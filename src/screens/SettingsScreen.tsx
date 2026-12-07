@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { userMessage, type AgooClient, type AgooConfig } from '../agoo';
 import { createAgooClient } from '../files';
 import { lockPolicyDescription } from '../lockPolicy';
-import { linkFromConfig, parseLink, savedPasswordFor } from '../loginForm';
+import { linkFromConfig, linkProblem, parseLink, savedPasswordFor } from '../loginForm';
 import { biometricsAvailable, isBiometricLockEnabled } from '../storage';
 import { fonts, makeStyles, radius, space, useTheme } from '../theme';
 import Button from '../ui/Button';
@@ -34,6 +34,9 @@ export default function SettingsScreen({
   const { colors, type } = useTheme();
   const styles = useStyles();
   const [link, setLink] = useState(linkFromConfig(initial));
+  // Champ quitté une première fois : avant, un lien à moitié tapé n'est pas une
+  // erreur.
+  const [linkLeft, setLinkLeft] = useState(false);
   const [login, setLogin] = useState(initial?.login ?? '');
   // Champ vide au départ : le mot de passe enregistré n'y est jamais mis
   // (voir savedPasswordFor). Laissé vide, c'est lui qui est utilisé.
@@ -46,7 +49,7 @@ export default function SettingsScreen({
 
   useEffect(() => {
     if (bioAvailable && initial) {
-      isBiometricLockEnabled().then(setUseBio);
+      isBiometricLockEnabled().then(setUseBio, () => {});
     }
   }, [bioAvailable, initial]);
 
@@ -57,14 +60,8 @@ export default function SettingsScreen({
   async function handleSubmit() {
     setError(null);
     const parsed = parseLink(link);
-    if (!parsed) {
-      setError(
-        "Lien invalide : colle le lien tel qu'il t'a été envoyé, par exemple https://agoo.saitis.net/ton-identifiant"
-      );
-      return;
-    }
     const effectivePassword = password !== '' ? password : savedPassword;
-    if (effectivePassword === null) return;
+    if (!parsed || effectivePassword === null) return; // voir canSubmit
     setBusy(true);
     const cfg: AgooConfig = {
       baseUrl: parsed.baseUrl,
@@ -129,6 +126,8 @@ export default function SettingsScreen({
             textContentType="URL"
             value={link}
             onChangeText={setLink}
+            onBlur={() => setLinkLeft(true)}
+            error={linkLeft ? linkProblem(link) : null}
           />
           <TextField
             label="Identifiant"

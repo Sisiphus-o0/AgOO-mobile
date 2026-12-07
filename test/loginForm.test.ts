@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { AgooConfig } from '../src/agoo.ts';
-import { linkFromConfig, parseLink, savedPasswordFor } from '../src/loginForm.ts';
+import { linkFromConfig, linkProblem, parseLink, savedPasswordFor } from '../src/loginForm.ts';
 
 const SAVED: AgooConfig = {
   baseUrl: 'https://agoo.example.com',
@@ -24,6 +24,18 @@ describe('lien personnel', () => {
     assert.equal(parseLink('http://agoo.example.com/alice'), null);
     assert.equal(parseLink('https://agoo.example.com/'), null);
     assert.equal(parseLink('agoo.example.com/alice'), null);
+  });
+
+  it('dit ce qui ne va pas dans un lien, et rien d’un lien vide ou valable', () => {
+    for (const link of ['', '  ', LINK, `  ${LINK}/ `, 'HTTPS://agoo.example.com/alice']) {
+      assert.equal(linkProblem(link), null, link);
+    }
+    for (const link of ['alice', 'agoo.example.com/alice', 'http://agoo.example.com/alice']) {
+      assert.match(linkProblem(link) ?? '', /^Le lien doit commencer par https/, link);
+    }
+    for (const link of ['https://', 'https://agoo.example.com', 'https://agoo.example.com//']) {
+      assert.match(linkProblem(link) ?? '', /^Ce lien est incomplet/, link);
+    }
   });
 
   it('reconstruit le lien enregistré', () => {

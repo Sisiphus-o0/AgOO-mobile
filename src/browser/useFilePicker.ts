@@ -1,4 +1,5 @@
 import * as DocumentPicker from 'expo-document-picker';
+import { useRef } from 'react';
 import { formatBytes, joinPath, userMessage, type ResourceItem } from '../agoo';
 import { discardPickedFile, localFileSize } from '../files';
 import type { Sheets } from '../sheets';
@@ -24,6 +25,7 @@ function discardFiles(files: PickedFile[]): void {
 // Choix de fichiers du téléphone, et leur ajout à la file d'envois.
 export function useFilePicker(options: Options) {
   const { queue, sheets, path, items, measureRoom } = options;
+  const picking = useRef(false);
 
   // Fichiers choisis ajoutés à la file d'envois : ils partent l'un après
   // l'autre, même si l'on change de dossier, et reprennent après une
@@ -80,14 +82,29 @@ export function useFilePicker(options: Options) {
     });
   }
 
+  // Sélecteur de fichiers du téléphone : un seul à la fois (un second toucher
+  // pendant qu'il s'ouvre le ferait échouer).
+  async function openPicker() {
+    if (picking.current) return null;
+    picking.current = true;
+    try {
+      return await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true, multiple: true });
+    } catch {
+      sheets.ask({
+        title: 'Impossible de choisir un fichier',
+        message: "Le sélecteur du téléphone n'a pas répondu. Réessaie.",
+      });
+      return null;
+    } finally {
+      picking.current = false;
+    }
+  }
+
   // Le dossier et son contenu sont ceux du moment où l'on a touché
   // « Envoyer », même si l'on navigue entre-temps.
   async function pickFiles() {
-    const picked = await DocumentPicker.getDocumentAsync({
-      copyToCacheDirectory: true,
-      multiple: true,
-    });
-    if (picked.canceled || !picked.assets?.length) return;
+    const picked = await openPicker();
+    if (!picked || picked.canceled || !picked.assets?.length) return;
     const files: PickedFile[] = picked.assets.map((a) => ({
       name: a.name,
       uri: a.uri,

@@ -142,7 +142,7 @@ téléphone, ce que des tests ne peuvent qu'imiter. Il est à part, pour ne rien
     rien ne reste dans le cache.
   - « Limites connues » du README : jamais essayé sur un téléphone.
 
-- [ ] **Lot 6 — Petits défauts**
+- [x] **Lot 6 ✅ — Petits défauts**
   - **Lien invalide** : aujourd'hui, le bouton « Se connecter » est grisé sans dire pourquoi, et le message prévu ne peut pas s'afficher.
     Dire ce qui ne va pas sous le champ, une fois qu'on l'a quitté.
   - **Trousseau en panne** : `hasSavedConfig` au démarrage et `clearConfig` à la déconnexion peuvent échouer sans être rattrapés. Le
@@ -219,7 +219,7 @@ Quand tu pourras, avec l'APK de la CI (onglet **Actions › APK Android**). Rien
   dans le dossier affiché. Un « fichier » annoncé par le serveur au chemin « / » (la racine) est donc refusé.
 - Vu par la relecture : la suppression d'un seul fichier n'avait pas cette dernière garde. `deleteFile` refuse maintenant lui-même la racine.
 
-**Lot 5** (22:48 – 23:05) ✅
+**Lot 5** (22:48 – 23:03) ✅
 - Les noms et la copie sont dans `src/saveFolder.ts`, l'enchaînement dans le `DownloadManager`. `download.ts` et `saveFolder.ts` importent déjà
   d'autres modules avec l'extension `.ts`, comme le prévoit le lot 7.
 - Choix faits seul :
@@ -229,6 +229,13 @@ Quand tu pourras, avec l'APK de la CI (onglet **Actions › APK Android**). Rien
   - « Annuler » pendant une copie la laisse finir, sinon le téléchargement suivant viderait le cache sous elle ;
   - app verrouillée au retour du sélecteur de dossier (il la met en arrière-plan) : l'enregistrement se fait quand même.
 - Un test mal écrit tournait sans fin quand on cassait exprès le code : réécrit (5 minutes perdues).
+
+**Lot 6** (23:03 – 23:07) ✅
+- Les cinq défauts ont d'abord été vus échouer dans un test.
+- Trouvé en chemin : si l'écran de connexion était déjà affiché sous le verrou (session perdue), « Se déconnecter » y laissait l'ancien message
+  et l'ancien lien. Il repart maintenant de zéro.
+- Choix fait seul : à la déconnexion, le drapeau du verrouillage est effacé en premier. Si les identifiants, eux, ne peuvent pas l'être, l'app ne
+  se reconnecte au moins plus toute seule.
 
 ## Bilan
 

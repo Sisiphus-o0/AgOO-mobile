@@ -26,6 +26,15 @@ export function parseLink(link: string): { baseUrl: string; user: string } | nul
   return { baseUrl: parsed.origin, user };
 }
 
+// Ce qui ne va pas dans le lien, ou null : lien valable, ou pas encore saisi.
+export function linkProblem(link: string): string | null {
+  const typed = link.trim();
+  if (typed === '' || parseLink(typed)) return null;
+  return /^https:\/\//i.test(typed)
+    ? "Ce lien est incomplet : colle-le en entier, tel qu'il t'a été envoyé."
+    : "Le lien doit commencer par https:// : colle-le tel qu'il t'a été envoyé.";
+}
+
 // Mot de passe enregistré utilisable pour cette connexion, ou null.
 //
 // Il n'est jamais placé dans le champ : le bouton « œil » le montrerait

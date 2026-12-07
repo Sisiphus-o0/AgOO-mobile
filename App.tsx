@@ -25,6 +25,12 @@ import { fontAssets, fonts, makeStyles, useTheme } from './src/theme';
 import { setTransferNotificationDiscreet } from './src/transferNotification';
 import { accountKey, DEMO_ACCOUNT, useUploadQueue } from './src/uploads';
 
+// Trousseau de l'appareil en panne.
+const KEYCHAIN_UNREADABLE =
+  "Tes identifiants enregistrés n'ont pas pu être lus. Rouvre l'app pour réessayer, ou connecte-toi.";
+const KEYCHAIN_NOT_ERASED =
+  "Tes identifiants n'ont pas pu être effacés de cet appareil. Pour réessayer, connecte-toi puis déconnecte-toi.";
+
 type Phase = 'checking' | 'locked' | 'connecting' | 'settings' | 'browser';
 
 function hostOf(url: string): string {
@@ -50,6 +56,8 @@ export default function App() {
   // Message affiché sur l'écran de connexion (échec de la connexion
   // automatique, session expirée...).
   const [loginMessage, setLoginMessage] = useState<string | null>(null);
+  // Change pour que l'écran de connexion reparte de zéro (compte oublié).
+  const [loginKey, setLoginKey] = useState(0);
 
   // Verrouillage en cours de session (uniquement si l'utilisateur a choisi
   // de protéger ses identifiants par empreinte ou visage).
@@ -124,16 +132,23 @@ export default function App() {
     setPhase('checking');
     setLockError(null);
 
-    const hasSaved = await hasSavedConfig();
+    let hasSaved = false;
+    try {
+      hasSaved = await hasSavedConfig();
+    } catch {
+      setLoginMessage(KEYCHAIN_UNREADABLE);
+    }
     if (!hasSaved) {
       setPhase('settings');
       return;
     }
 
     let cfg: AgooConfig | null;
+    let biometricLock: boolean;
     try {
       // Peut déclencher un prompt biométrique (empreinte/visage).
       cfg = await loadConfig();
+      biometricLock = await isBiometricLockEnabled();
     } catch {
       // Prompt annulé/échoué : on propose de réessayer plutôt que de
       // perdre les identifiants enregistrés. Le texte de l'erreur native
@@ -151,7 +166,7 @@ export default function App() {
     }
 
     setConfig(cfg);
-    setLockEnabled(await isBiometricLockEnabled());
+    setLockEnabled(biometricLock);
     setPhase('connecting');
     try {
       const newClient = createAgooClient(cfg, handleSessionExpired);
@@ -201,18 +216,23 @@ export default function App() {
       setPhase('settings');
       return;
     }
-    await clearConfig();
-    setLockEnabled(false);
-    setConfig(null);
-    setLoginMessage(null);
-    setPhase('settings');
+    await forgetCredentials();
   }
 
-  async function handleUseAnotherAccount() {
-    await clearConfig();
+  // Efface les identifiants, puis revient à l'écran de connexion, qui dit si
+  // cela n'a pas marché.
+  async function forgetCredentials() {
+    let message: string | null = null;
+    try {
+      await clearConfig();
+    } catch {
+      message = KEYCHAIN_NOT_ERASED;
+    }
     setLockEnabled(false);
-    setConfig(null);
     setLockError(null);
+    setConfig(null);
+    setLoginMessage(message);
+    setLoginKey((key) => key + 1);
     setPhase('settings');
   }
 
@@ -265,7 +285,7 @@ export default function App() {
         onUnlock={attemptAutoConnect}
         leaveLabel="Utiliser un autre compte"
         leaveMessage={otherAccountMessage}
-        onLeave={handleUseAnotherAccount}
+        onLeave={forgetCredentials}
       />
     );
   } else if (phase === 'browser' && client && uploadAccount) {
@@ -289,6 +309,7 @@ export default function App() {
   } else if (phase === 'settings') {
     screen = (
       <SettingsScreen
+        key={loginKey}
         initial={config}
         onConnected={handleConnected}
         onSessionExpired={handleSessionExpired}

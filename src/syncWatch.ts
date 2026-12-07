@@ -9,7 +9,12 @@ import type { SyncStatus } from './agoo';
 export const SYNC_POLL_MS = 30_000;
 export const SYNC_MAX_MS = 30 * 60_000;
 
-type Watch = { read: () => Promise<SyncStatus>; startedAt: number; nextAt: number };
+type Watch = {
+  read: () => Promise<SyncStatus>;
+  startedAt: number;
+  nextAt: number;
+  reading: boolean;
+};
 
 export class SyncWatcher {
   private watch: Watch | null = null;
@@ -25,7 +30,7 @@ export class SyncWatcher {
   // abandonné.
   start(read: () => Promise<SyncStatus>): void {
     const now = Date.now();
-    this.watch = { read, startedAt: now, nextAt: now + SYNC_POLL_MS };
+    this.watch = { read, startedAt: now, nextAt: now + SYNC_POLL_MS, reading: false };
     this.schedule();
   }
 
@@ -43,7 +48,8 @@ export class SyncWatcher {
   private schedule(): void {
     clearTimeout(this.timer);
     const { watch } = this;
-    if (!watch || !this.active) return;
+    // Une seule lecture à la fois : celle en cours programme la suivante.
+    if (!watch || !this.active || watch.reading) return;
     this.timer = setTimeout(() => this.poll(watch), Math.max(0, watch.nextAt - Date.now()));
   }
 
@@ -54,6 +60,7 @@ export class SyncWatcher {
       return;
     }
     watch.nextAt = now + SYNC_POLL_MS;
+    watch.reading = true;
     let status: SyncStatus = null;
     let over: boolean;
     try {
@@ -65,6 +72,7 @@ export class SyncWatcher {
       // passager.
       over = e?.status === 502 || e?.sessionExpired === true;
     }
+    watch.reading = false;
     // Remplacé ou arrêté pendant la lecture.
     if (this.watch !== watch) return;
     if (over) this.stop();

@@ -58,6 +58,20 @@ describe('tailles affichées', () => {
     assert.equal(formatBytes(7.4 * GB), '7,4 Go');
     assert.equal(formatBytes(20 * GB), '20 Go');
     assert.equal(formatBytes(1.2 * 1024 * GB), '1,2 To');
+    assert.equal(formatBytes(0), '0 o');
+    assert.equal(formatBytes(NaN), '?');
+  });
+
+  it('arrondi : jamais « 1024 Ko » ni « 10,0 Ko »', () => {
+    assert.equal(formatBytes(1023), '1023 o');
+    assert.equal(formatBytes(1024), '1,0 Ko');
+    assert.equal(formatBytes(1_047_000), '1022 Ko');
+    assert.equal(formatBytes(1_048_500), '1,0 Mo');
+    assert.equal(formatBytes(1024 ** 2), '1,0 Mo');
+    assert.equal(formatBytes(1024 ** 3 - 1), '1,0 Go');
+    assert.equal(formatBytes(9.94 * 1024), '9,9 Ko');
+    assert.equal(formatBytes(9.97 * 1024), '10 Ko');
+    assert.equal(formatBytes(5000 * 1024 * GB), '5000 To');
   });
 });
 

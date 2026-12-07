@@ -6,11 +6,13 @@ import { fonts, makeStyles, radius, space, useTheme } from '../theme';
 type Props = TextInputProps & {
   label: string;
   hint?: string;
+  // Ce qui ne va pas dans ce qui est saisi.
+  error?: string | null;
   // Champ mot de passe : texte masqué, avec un bouton pour l'afficher.
   secret?: boolean;
 };
 
-export default function TextField({ label, hint, secret = false, style, ...input }: Props) {
+export default function TextField({ label, hint, error, secret = false, style, ...input }: Props) {
   const theme = useTheme();
   const { colors } = theme;
   const styles = useStyles();
@@ -19,7 +21,7 @@ export default function TextField({ label, hint, secret = false, style, ...input
   return (
     <View style={styles.wrap}>
       <Text style={theme.type.label}>{label}</Text>
-      <View style={[styles.field, focused && styles.fieldFocused]}>
+      <View style={[styles.field, focused && styles.fieldFocused, error && styles.fieldError]}>
         <TextInput
           {...input}
           accessibilityLabel={input.accessibilityLabel ?? label}
@@ -54,6 +56,11 @@ export default function TextField({ label, hint, secret = false, style, ...input
           </Pressable>
         )}
       </View>
+      {error && (
+        <Text style={[theme.type.small, styles.error]} accessibilityLiveRegion="polite">
+          {error}
+        </Text>
+      )}
       {hint && <Text style={[theme.type.small, styles.hint]}>{hint}</Text>}
     </View>
   );
@@ -70,6 +77,8 @@ const useStyles = makeStyles(({ colors }) => ({
     borderRadius: radius.field,
   },
   fieldFocused: { borderColor: colors.petrol },
+  fieldError: { borderColor: colors.danger },
+  error: { color: colors.danger },
   input: {
     flex: 1,
     minHeight: 50,

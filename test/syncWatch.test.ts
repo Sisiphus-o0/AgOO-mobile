@@ -145,6 +145,44 @@ describe('arrière-plan', () => {
     await advance(1_000);
     assert.equal(slow.reads, 2);
   });
+
+  it('une lecture qui dure, puis un aller-retour : jamais deux lectures à la fois', async () => {
+    const { watcher, finished } = setup();
+    const slow = slowReader();
+    watcher.start(slow.read);
+    await advance(MINUTE + 10_000); // lecture commencée à 30 s, toujours en cours
+    watcher.setActive(false);
+    await advance(5_000);
+    watcher.setActive(true);
+    await advance(MINUTE);
+    assert.equal(slow.reads, 1);
+    // La réponse arrivée, le suivi continue.
+    slow.answer(null);
+    await advance(SYNC_POLL_MS);
+    assert.equal(slow.reads, 2);
+    slow.answer(0);
+    await advance(1_000);
+    assert.deepEqual(finished, [0]);
+  });
+
+  it('une lecture qui échoue après un aller-retour : le suivi continue', async () => {
+    const { watcher, finished } = setup();
+    let reads = 0;
+    let fail!: (e: Error) => void;
+    watcher.start(async () => {
+      reads += 1;
+      if (reads > 1) return 0;
+      return new Promise<never>((_resolve, reject) => (fail = reject));
+    });
+    await advance(MINUTE);
+    watcher.setActive(false);
+    watcher.setActive(true);
+    await advance(MINUTE);
+    assert.equal(reads, 1);
+    fail(new AgooError('coupé', { network: true }));
+    await advance(SYNC_POLL_MS);
+    assert.deepEqual(finished, [0]);
+  });
 });
 
 describe('arrêt et remplacement', () => {
