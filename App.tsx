@@ -21,6 +21,7 @@ import {
   verifyBiometricUnlock,
 } from './src/storage';
 import { fontAssets, fonts, makeStyles, useTheme } from './src/theme';
+import { setTransferNotificationDiscreet } from './src/transferNotification';
 import { accountKey, DEMO_ACCOUNT, useUploadQueue } from './src/uploads';
 
 type Phase = 'checking' | 'locked' | 'connecting' | 'settings' | 'browser';
@@ -68,6 +69,12 @@ export default function App() {
       setSessionLocked(true);
     }
   );
+
+  // Verrouillage activé : la notification de transfert (Android) ne
+  // montre plus le nom des fichiers.
+  useEffect(() => {
+    setTransferNotificationDiscreet(lockEnabled);
+  }, [lockEnabled]);
 
   // Fond de la fenêtre native (visible pendant les transitions et derrière
   // les fenêtres modales) accordé au thème.
