@@ -1,7 +1,7 @@
 # Rapport — corrections de l'audit du 2026-12-04
 
 > [!NOTE]
-> Ce rapport décrit l'état du dépôt au commit `886e6e4`. Sont venus ensuite, hors de cet audit : la refonte de l'interface, le mode sombre, l'envoi par morceaux avec reprise, la notification Android et la file d'envois enregistrée (58 tests aujourd'hui, contre 31 ici). L'état à jour est dans le [README](../README.md).
+> Ce rapport décrit l'état du dépôt au commit `886e6e4`. Sont venus ensuite, hors de cet audit : la refonte de l'interface, le mode sombre, l'envoi par morceaux avec reprise, la notification Android et la file d'envois enregistrée (31 tests ici, 130 au 2026-12-07). L'état à jour est dans le [README](../README.md).
 
 Branche : `claude/confident-darwin-nkzq7w` (partie de `master` @ `d875aff`), fusionnée dans `master` puis supprimée. Pas de PR.
 

@@ -185,6 +185,7 @@ src/
     ├── BrowserScreen.tsx    Explorateur de fichiers et actions
     └── FolderPickerModal.tsx  Choix du dossier de destination
 modules/transfer-notification/  Module Expo local (Android) : service de premier plan et notification
+modules/network-config/      Module Expo local (Android) : IPv4 d'abord et délai de connexion des requêtes d'API
 docs/logo/                   Logo : sources SVG des trois pistes et export des icônes
 test/
 ├── agoo.test.ts             Tests du client API (faux serveur, faux transferts)
@@ -218,13 +219,14 @@ Le client est un portage TypeScript du client Python de référence [`saitis-net
 **Robustesse** (identique pour les requêtes d'API, les envois et les téléchargements) :
 
 - délai de 60 s par requête d'API ; les transferts de fichiers (contenu envoyé, téléchargements) sont gérés nativement, sans délai global (seuls les délais d'inactivité du système s'appliquent) ;
-- sur HTTP 502, l'instance est réveillée via `/cgi-bin/start-fb.cgi`, l'app se reconnecte puis rejoue la requête (4 tentatives max) ;
+- sur Android, les requêtes d'API essaient IPv4 en premier et abandonnent une adresse injoignable après 10 s (`modules/network-config`) : sans cela, une adresse IPv6 injoignable bloquait la connexion jusqu'au délai de 60 s. Les envois et les téléchargements, qui passent par `expo-file-system`, ne sont pas concernés ;
+- sur HTTP 502, l'instance est réveillée via `/cgi-bin/start-fb.cgi`, l'app se reconnecte puis rejoue la requête (4 tentatives max) ; si le réveil échoue, le message en donne la raison (code HTTP, délai dépassé, réseau) ;
 - sur HTTP 401, ou si la reconnexion échoue après le réveil, la session est considérée perdue : retour à l'écran de connexion, avec un message explicatif ; le lien et l'identifiant sont pré-remplis, et le mot de passe enregistré est réutilisé sans être affiché (voir [Sécurité](#sécurité)) ;
 - la taille annoncée à l'envoi (`Upload-Length`) est la taille réelle du fichier local.
 
 ## Sécurité
 
-Audit du 2026-12-07 : [docs/audit-securite-2026-12-07.md](docs/audit-securite-2026-12-07.md) (corrections, points vérifiés, reste à faire).
+Audit de sécurité du 2026-12-07 : [docs/audit-securite-2026-12-07.md](docs/audit-securite-2026-12-07.md) (corrections, points vérifiés, reste à faire). Audit général du même jour : [docs/rapport-audit-2026-12-07.md](docs/rapport-audit-2026-12-07.md).
 
 - Seules les URL **HTTPS** sont acceptées ; Android et iOS bloquent le trafic en clair dans les builds de production.
 - Les identifiants ne quittent jamais l'appareil, hormis vers le serveur agOO configuré. Les requêtes d'API ne suivent une redirection que vers ce même serveur : le mot de passe et le jeton ne partent jamais ailleurs (sauf limite des transferts natifs, voir l'audit).
@@ -291,6 +293,7 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 
 ## Limites connues
 
+- **Session expirée pendant une file d'envois** : tous les envois en attente passent « en échec » et doivent être relancés à la main ([audit du 2026-12-07](docs/rapport-audit-2026-12-07.md), point 1).
 - **Notification Android** : le code natif (`modules/transfer-notification`) compile (build GitHub Actions), mais n'a pas encore été essayé sur un téléphone. À vérifier avec l'APK de test avant de s'y fier.
 - **iOS** : pas de notification ni de service équivalent ; un long envoi ne progresse en arrière-plan que pour le morceau en cours (voir [Transferts](#transferts)).
 - Les téléchargements ne reprennent pas après une coupure.

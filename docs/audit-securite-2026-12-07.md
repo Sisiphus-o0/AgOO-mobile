@@ -1,5 +1,8 @@
 # Audit de sécurité — 2026-12-07
 
+> [!NOTE]
+> La branche `securite` a été fusionnée dans `master`, avec les branches `stockage` et `suite` qui la prolongent (130 tests après la fusion, contre 100 ici). L'état à jour est dans le [README](../README.md).
+
 Branche `securite`, partie de `master` @ `e2d9360`. Première passe sur le client API, le stockage des identifiants, les fichiers locaux, la configuration native et les écrans. Ce rapport liste ce qui a été corrigé, ce qui a été vérifié sans problème, et ce qui reste à faire, en particulier les points qui demandent une décision du propriétaire du dépôt.
 
 Vérifications passées sur la branche :
