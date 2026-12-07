@@ -23,7 +23,9 @@ Parcourir ses fichiers, envoyer, télécharger, rappeler depuis l'archive — de
 
 - **Connexion simple** — un seul champ pour le lien personnel reçu (`https://agoo.saitis.net/<identifiant>`), plus identifiant et mot de passe.
 - **Verrouillage par empreinte / visage** — identifiants chiffrés dans le trousseau de l'appareil (SecureStore). Si l'option est activée, l'app se verrouille à l'ouverture, après 1 min en arrière-plan et après 5 min sans activité (voir [Verrouillage](#verrouillage)).
-- **Navigation** dans l'arborescence, tri dossiers d'abord, tirer pour rafraîchir, bouton retour Android pour remonter d'un dossier. Un dossier déjà ouvert s'affiche aussitôt quand on y revient, puis se met à jour depuis le serveur. L'état de chaque fichier se lit d'un coup d'œil : disponible, **Archivé** (sur SSD, hors ligne) ou **Rappel en cours**.
+- **Navigation** dans l'arborescence, tirer pour rafraîchir, bouton retour Android pour remonter d'un dossier. Un dossier déjà ouvert s'affiche aussitôt quand on y revient, puis se met à jour depuis le serveur. L'état de chaque fichier se lit d'un coup d'œil : disponible, **Archivé** (sur SSD, hors ligne) ou **Rappel en cours**.
+- **Recherche, tri et filtre** dans un dossier — une loupe cherche sans tenir compte des majuscules ni des accents ; le menu ⋯ trie par nom ou par taille, et ne montre au besoin que les fichiers disponibles, archivés ou en cours de rappel.
+- **Plusieurs fichiers d'un coup** — un appui long (ou menu ⋯ › Sélectionner des fichiers) permet d'en choisir plusieurs, pour les **enregistrer** dans un dossier du téléphone, les **rappeler** ou les **supprimer** (voir [Plusieurs fichiers à la fois](#plusieurs-fichiers-à-la-fois)) *(enregistrement jamais essayé sur un téléphone, voir [Limites connues](#limites-connues))*.
 - **Menu d'un fichier** en feuille d'actions (bas de l'écran), identique sur iOS et Android.
 - **Session renouvelée seule** — quand le jeton du serveur expire, l'app se reconnecte sans rien demander et reprend où elle en était.
 - **Apparence claire, sombre ou système** — menu ⋯ › Apparence ; « Système » (par défaut) suit le réglage du téléphone.
@@ -92,13 +94,33 @@ Pour tester ces deux points, il faut un build de développement (`npx expo run:a
 
 Une seule couleur d'action (bleu pétrole), du texte sombre sur fond clair, une seule police ([IBM Plex Sans](https://github.com/IBM/plex), trois graisses, chargée avec `expo-font`). La couleur forte est réservée à l'état des fichiers : neutre quand le fichier est disponible, indigo quand il est **archivé** sur SSD, ambre pendant le **rappel**.
 
-- **Explorateur** : le nom du dossier en grand titre, le dossier parent en bouton retour, la liste des fichiers, et un bouton **Envoyer** toujours au même endroit (bas à droite). Les actions longues (synchronisation, vérification de l'espace) et les confirmations s'affichent dans un bandeau en bas de l'écran, sans bloquer la navigation. Le téléchargement a le sien (avancement, « Annuler »), les envois aussi (fichier en cours, pourcentage, nombre en attente ou en échec) ; toucher celui des envois ouvre leur liste. On peut continuer à naviguer et à ajouter des fichiers pendant un envoi.
-- **Menu d'un fichier** et **menu général** (⋯ : espace sur le serveur, synchroniser, apparence, se déconnecter) en feuille d'actions. Elles remplacent les menus faits avec `Alert.alert` : sur Android, une alerte n'affiche que 3 boutons et ignorait les suivants (le menu d'un fichier en a 4 : « Annuler » disparaissait et le menu ne pouvait plus être fermé sans choisir une action). La feuille se ferme avec « Annuler », en touchant à côté ou avec le bouton retour.
+- **Explorateur** : le nom du dossier en grand titre, le dossier parent en bouton retour, une loupe et le menu ⋯, la liste des fichiers, et un bouton **Envoyer** toujours au même endroit (bas à droite). Pendant qu'on choisit des fichiers, l'en-tête dit combien, les lignes deviennent des cases à cocher et les actions remplacent « Envoyer ». Les actions longues (synchronisation, vérification de l'espace) et les confirmations s'affichent dans un bandeau en bas de l'écran, sans bloquer la navigation. Le téléchargement a le sien (avancement, « Annuler »), les envois aussi (fichier en cours, pourcentage, nombre en attente ou en échec) ; toucher celui des envois ouvre leur liste. On peut continuer à naviguer et à ajouter des fichiers pendant un envoi.
+- **Menu d'un fichier** et **menu général** (⋯ : espace sur le serveur, synchroniser, sélectionner des fichiers, trier et filtrer, apparence, se déconnecter) en feuille d'actions. Elles remplacent les menus faits avec `Alert.alert` : sur Android, une alerte n'affiche que 3 boutons et ignorait les suivants (le menu d'un fichier en a 4 : « Annuler » disparaissait et le menu ne pouvait plus être fermé sans choisir une action). La feuille se ferme avec « Annuler », en touchant à côté ou avec le bouton retour.
 - Les **questions** (supprimer, remplacer un fichier existant...) et les messages d'erreur d'une action sont aussi des feuilles de l'app : une alerte native resterait visible par-dessus l'écran verrouillé, avec des noms de fichiers. Une seule feuille est à l'écran à la fois (`src/sheets.ts`) : une question qui arrive pendant qu'un menu est ouvert attend sa fermeture.
 
 **Apparence** : Clair, Sombre ou Système (menu ⋯ › Apparence). En mode Système (par défaut), l'app suit le réglage du téléphone et change de thème dès qu'il change (`userInterfaceStyle: "automatic"` dans `app.json` ; `expo-system-ui` est requis pour qu'Android en tienne compte). Le choix est enregistré dans un petit fichier de préférences (`src/preferences.ts`) et appliqué aussi aux éléments natifs (clavier...) via `Appearance.setColorScheme`. Le thème sombre est volontairement simple : gris neutres et bleu classique pour les actions ; les couleurs d'état gardent leurs familles (violet pour l'archive, ambre pour le rappel). Les contrastes texte / fond atteignent le niveau AA du WCAG dans les deux thèmes.
 
 Thème (couleurs claires et sombres, typographie, espacements) : `src/theme.ts`. Un composant lit le thème courant avec `useTheme()` et déclare ses styles avec `makeStyles()`, qui les crée une fois par thème. Composants : `src/ui/`.
+
+### Recherche, tri et filtre
+
+Ils ne portent que sur le **dossier affiché**. La recherche trouve les éléments, dossiers compris, dont le nom contient tous les mots tapés, dans n'importe quel ordre, sans majuscules ni accents (« ete » trouve « Été »). Les dossiers sont toujours en tête, et les nombres dans l'ordre (« photo2 » avant « photo10 »).
+
+Le tri est retenu d'une fois sur l'autre (`src/preferences.ts`). La recherche et le filtre s'effacent en changeant de dossier : un fichier caché par un filtre oublié passerait pour perdu. Un filtre actif se voit sous le titre, avec de quoi l'enlever. Pour savoir si un fichier envoyé existe déjà, c'est le dossier entier qui compte, pas ce qui est affiché.
+
+Règles : `src/folderView.ts`, testées dans `test/folderView.test.ts`. Les comparaisons sont écrites à la main : `Intl` et les options de `localeCompare`, que Node connaît, manquent parfois au moteur du téléphone.
+
+### Plusieurs fichiers à la fois
+
+**On n'agit jamais sur ce qu'on ne voit pas** : un fichier qui n'est plus à l'écran (recherche, filtre, dossier relu) n'est plus choisi. On cesse de choisir avec « Annuler », avec le bouton retour d'Android ou quand l'app se verrouille. D'ici là, les dossiers ne se choisissent ni ne s'ouvrent.
+
+| Action | Fichiers concernés | Avant |
+| --- | --- | --- |
+| **Enregistrer** | disponibles | le choix d'un dossier du téléphone (voir [Transferts](#transferts)) |
+| **Rappeler** | archivés | une question : leur nombre, leur taille, et s'ils ne tiennent pas dans le cache du serveur. Un rappel ne s'annule pas |
+| **Supprimer** | tous | une question : leur nombre et les cinq premiers noms. Ce qui est supprimé est exactement la liste annoncée |
+
+Les fichiers sont traités l'un après l'autre (`src/batch.ts`), avec l'avancement dans un bandeau. Une erreur sur un fichier n'arrête pas les autres ; un réseau coupé, un serveur indisponible ou une session perdue arrête tout, la déconnexion aussi. À la fin, l'app dit combien ont réussi ; après une erreur, ce qui reste à faire est encore choisi. « Annuler » arrête aussi l'action en cours : aussitôt pour un enregistrement, sinon une fois terminé le fichier commencé.
 
 ## Verrouillage
 
@@ -108,7 +130,7 @@ Actif uniquement si **« Verrouiller avec l'empreinte ou le visage »** est coch
 - au retour au premier plan après **1 min** en arrière-plan (un aller-retour rapide, vers le sélecteur de fichiers ou la feuille de partage, ne verrouille pas) ;
 - après **5 min** sans toucher l'écran.
 
-L'écran verrouillé recouvre l'app sans la fermer : le dossier ouvert est conservé et les envois continuent. Les menus et les questions ouverts se ferment (une question vaut alors « Annuler »), et la feuille de partage d'un téléchargement terminé attend le déverrouillage. L'écran verrouillé propose aussi « Se déconnecter » ; comme n'importe qui peut toucher cet écran, une question dit d'abord ce qui sera perdu (identifiants, nombre d'envois en attente). Même question pour « Utiliser un autre compte », à l'ouverture. Quand l'app passe en arrière-plan, son contenu est masqué pour l'aperçu du sélecteur d'apps.
+L'écran verrouillé recouvre l'app sans la fermer : le dossier ouvert est conservé, et les envois ou l'action en cours sur plusieurs fichiers continuent. Les menus et les questions ouverts se ferment (une question vaut alors « Annuler »), et la feuille de partage d'un téléchargement terminé attend le déverrouillage. L'écran verrouillé propose aussi « Se déconnecter » ; comme n'importe qui peut toucher cet écran, une question dit d'abord ce qui sera perdu (identifiants, nombre d'envois en attente). Même question pour « Utiliser un autre compte », à l'ouverture. Quand l'app passe en arrière-plan, son contenu est masqué pour l'aperçu du sélecteur d'apps.
 
 Délais : `src/lockPolicy.ts` (testés dans `test/lock.test.ts`). Déverrouillage : relecture des identifiants protégés (`verifyBiometricUnlock()`, `src/credentials.ts`, testé), sans dépendance supplémentaire.
 
@@ -123,13 +145,15 @@ Le menu ⋯ affiche, sous le compte, l'espace du serveur (`GET /api/usage`, `get
 
 Pour chacun : le pourcentage utilisé, une jauge, l'espace utilisé, le total et l'espace libre. La jauge passe à l'ambre à 80 % (« Presque plein ») et au rouge à 90 % (« Plein »). Ce seuil est celui du client Python de référence, qui garde 10 % de marge et refuse au-delà un envoi qui ne tient pas. L'état est toujours écrit, la couleur ne le porte jamais seule. Quand le cache est plein, un bandeau le signale aussi en haut de l'explorateur ; le toucher ouvre le menu.
 
-**Avant un envoi**, l'app relit l'espace et fait le même calcul que le client Python (`temp_put`) : place utilisable = 90 % du cache moins l'espace utilisé. Les envois de la file qui doivent encore partir comptent aussi. Si les fichiers choisis n'y tiennent pas, une question le dit (taille des fichiers, place restante) et propose « Annuler » ou « Envoyer quand même ». Cette vérification s'affiche dans le bandeau et dure **10 s au plus** (un serveur en veille met bien plus longtemps à répondre) : au-delà, l'espace est inconnu et rien n'est bloqué.
+**Avant un envoi**, l'app relit l'espace et fait le même calcul que le client Python (`temp_put`) : place utilisable = 90 % du cache moins l'espace utilisé. Les envois de la file qui doivent encore partir comptent aussi. Si les fichiers choisis n'y tiennent pas, une question le dit (taille des fichiers, place restante) et propose « Annuler » ou « Envoyer quand même ». Cette vérification s'affiche dans le bandeau et dure **10 s au plus** (un serveur en veille met bien plus longtemps à répondre) : au-delà, l'espace est inconnu et rien n'est bloqué. Le rappel de plusieurs fichiers fait la même vérification, et prévient dans sa question.
 
-L'espace est relu à l'arrivée dans l'explorateur, à chaque ouverture du menu, et après un envoi, une suppression ou une synchronisation. Règles et seuils : `src/usage.ts` (testés dans `test/usage.test.ts`) ; jauges : `src/ui/StorageSummary.tsx`. En mode démo, les chiffres sont fictifs et suivent les fichiers de la démo.
+L'espace est relu à l'arrivée dans l'explorateur, à chaque ouverture du menu, et après un envoi, une suppression, un rappel de plusieurs fichiers ou une synchronisation. Règles et seuils : `src/usage.ts` (testés dans `test/usage.test.ts`) ; jauges : `src/ui/StorageSummary.tsx`. En mode démo, les chiffres sont fictifs et suivent les fichiers de la démo.
 
 ## Transferts
 
-**Envoi par morceaux, avec reprise** (`uploadFile()`, `src/agoo.ts`). Le fichier part par morceaux de 10 Mo (un `PATCH` TUS chacun, envoyé nativement depuis le fichier, sans le charger en mémoire). Après une coupure, l'app attend un peu (2 s, puis 5, 10, 20, 30 s), demande au serveur où il en est (`HEAD`) et continue à partir de là. Si le serveur ne connaît plus l'envoi (instance redémarrée après une mise en veille), il recommence depuis le début ; s'il l'a déjà reçu en entier, il est considéré comme terminé. Si le serveur ne répond pas à cette demande, ou après 5 essais de suite, l'envoi passe « en échec » ; il repart de lui-même au retour dans l'app si la cause est le réseau ou un serveur indisponible (HTTP 502, 503 ou 504).
+**Envoi par morceaux, avec reprise** (`src/api/upload.ts`). Le fichier part par morceaux de 10 Mo (un `PATCH` TUS chacun, envoyé nativement depuis le fichier, sans le charger en mémoire). Après une coupure, l'app attend un peu (2 s, puis 5, 10, 20, 30 s), demande au serveur où il en est (`HEAD`) et continue à partir de là. Si le serveur ne connaît plus l'envoi (instance redémarrée après une mise en veille), il recommence depuis le début ; s'il l'a déjà reçu en entier, il est considéré comme terminé. Une demande qui échoue à son tour est un essai raté comme un autre : une coupure de quelques secondes n'arrête donc pas un envoi commencé. Après 5 essais ratés de suite, il passe « en échec ».
+
+Un envoi en échec à cause du réseau ou d'un serveur indisponible (HTTP 502, 503 ou 504) **repart de lui-même** au retour dans l'app, ou dès que l'explorateur a relu un dossier. Après une coupure réseau, l'app au premier plan essaie aussi toutes les 2 min, pendant 30 min au plus (`src/uploadRetry.ts`) ; pas pour un serveur indisponible, que chaque essai réveillerait.
 
 **File d'attente enregistrée** (`src/transferQueue.ts`, branchée sur l'appareil dans `src/uploads.ts`). Les fichiers choisis sont rangés dans le dossier Documents de l'app (`agoo-uploads`, que ni l'app ni le système ne vident) et la liste des envois est enregistrée dans `agoo-transfers.json` (compte, nom, taille, dossier de destination, état ; aucun identifiant). Chaque écriture se fait d'abord dans un fichier voisin, qui remplace ensuite l'ancien : une app tuée au milieu ne perd pas la liste (`src/queueStore.ts`). Conséquences :
 
@@ -144,11 +168,13 @@ Chaque fichier en attente est supprimé de l'appareil dès qu'il est envoyé ou 
 
 **Téléchargement** (`src/download.ts`, branché sur l'appareil dans `src/downloads.ts`). Un seul à la fois, immédiat, avec son avancement ; il ne reprend pas après une coupure. « Annuler » prend effet tout de suite, sans attendre que le transfert natif s'arrête (sur Android, il ne répond parfois jamais) : chaque téléchargement a son propre dossier dans le cache, un transfert qui traîne ne peut donc pas toucher au fichier du suivant. Une déconnexion ou une session perdue l'annule aussi.
 
+**Enregistrer plusieurs fichiers** (`src/saveFolder.ts`). Chaque fichier arrive dans le cache, est copié dans le dossier choisi, puis effacé du cache ; le bandeau et la notification disent « 2 sur 5 ». Rien n'est jamais écrasé ni supprimé dans ce dossier : si le nom est pris, le fichier s'appelle « rapport (1).pdf ». « Annuler » arrête tout (une copie commencée va à son terme), et ce qui est déjà enregistré le reste.
+
 **Notification Android** (`src/transferNotification.ts` et le module local `modules/transfer-notification`, en Kotlin, lié automatiquement par Expo). Pendant un envoi ou un téléchargement, un service de premier plan (type `dataSync`) affiche « Envoi de rapport.pdf » avec l'avancement et les envois en attente ; toucher la notification rouvre l'app. Tant qu'il tourne, Android n'arrête pas l'app en arrière-plan. Détails :
 
 - autorisations ajoutées au manifeste par le module : `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC` et `POST_NOTIFICATIONS` ;
-- Android 13+ : l'autorisation d'afficher des notifications est demandée une seule fois, au premier envoi. En cas de refus, l'envoi fonctionne et le service tourne quand même ; la notification n'apparaît que dans le gestionnaire de tâches d'Android ;
-- le service ne peut démarrer que lorsque l'app est au premier plan (règle d'Android 12+) : la file le démarre à l'ajout des fichiers et le garde d'un fichier à l'autre ;
+- Android 13+ : l'autorisation d'afficher des notifications est demandée une seule fois, au premier envoi ou au premier enregistrement de plusieurs fichiers. En cas de refus, le transfert fonctionne et le service tourne quand même ; la notification n'apparaît que dans le gestionnaire de tâches d'Android ;
+- le service ne peut démarrer que lorsque l'app est au premier plan (règle d'Android 12+) : la file le démarre à l'ajout des fichiers et le garde d'un fichier à l'autre, comme l'enregistrement de plusieurs fichiers ;
 - Android 15 limite ce type de service à 6 h par 24 h ; au-delà, la notification disparaît et l'envoi continue tant que l'app reste ouverte ;
 - Google Play demande de déclarer le type `dataSync` (formulaire « services de premier plan » de la Play Console) lors de la publication ;
 - sans le module (Expo Go, iOS, web), ces fonctions ne font rien.
@@ -166,14 +192,26 @@ Ce suivi ne réveille jamais le serveur : s'il le trouve en veille (HTTP 502), i
 ```
 App.tsx                      Machine à états (checking → locked/connecting → settings → browser), polices, verrouillage
 src/
-├── agoo.ts                  Client REST agOO (AgooClient) + interface AgooApi (sans dépendance native)
-├── files.ts                 Transferts natifs (expo-file-system) et nettoyage des fichiers temporaires
+├── agoo.ts                  Client REST agOO (AgooClient), et porte d'entrée de src/api (sans dépendance native)
+├── api/                     Morceaux du client, importés seulement par agoo.ts
+│   ├── types.ts             Types échangés, dont l'interface AgooApi
+│   ├── errors.ts            AgooError et messages montrés à l'utilisateur
+│   ├── names.ts             Chemins sur le serveur, noms de fichiers locaux, tailles
+│   ├── redirects.ts         Redirections, suivies vers le même serveur seulement
+│   ├── upload.ts            Envoi par morceaux, avec reprise (TUS)
+│   ├── sync.ts              Demande de synchronisation, et sa fin
+│   └── delay.ts             Attente annulable
+├── files.ts                 Transferts natifs (expo-file-system), choix d'un dossier du téléphone, nettoyage des fichiers temporaires
+├── folderView.ts            Ce qu'un dossier montre (recherche, filtre, tri), sans dépendance native
 ├── folderCache.ts           Contenu des derniers dossiers ouverts (en mémoire), pour les réafficher aussitôt
 ├── transferQueue.ts         File d'envois (ordre, reprise, échecs), sans dépendance native
 ├── queueStore.ts            Enregistrement sûr de la file d'envois, sans dépendance native
+├── uploadRetry.ts           Relance des envois coupés par le réseau, sans dépendance native
 ├── uploads.ts               File d'envois branchée sur l'appareil (fichiers, enregistrement, hooks)
-├── download.ts              Téléchargement en cours (avancement, annulation, partage), sans dépendance native
+├── download.ts              Téléchargement en cours (avancement, annulation, partage ou enregistrement), sans dépendance native
 ├── downloads.ts             Téléchargement branché sur l'appareil (feuille de partage, notification)
+├── saveFolder.ts            Enregistrement dans un dossier du téléphone (noms libres), sans dépendance native
+├── batch.ts                 Une même action sur plusieurs fichiers, sans dépendance native
 ├── syncWatch.ts             Suivi d'une synchronisation, sans dépendance native
 ├── syncs.ts                 Suivi branché sur le cycle de vie de l'app
 ├── sheets.ts                Quelle feuille (menu, question) est à l'écran, sans dépendance native
@@ -182,7 +220,7 @@ src/
 ├── credentials.ts           Identifiants enregistrés : logique (protection, échecs), sans dépendance native
 ├── storage.ts               Identifiants branchés sur SecureStore + détection de la biométrie
 ├── loginForm.ts             Règles du formulaire de connexion (lien, mot de passe enregistré)
-├── preferences.ts           Préférences non sensibles (apparence, autorisation de notification déjà demandée)
+├── preferences.ts           Préférences non sensibles (apparence, tri, autorisation de notification déjà demandée)
 ├── lockPolicy.ts            Règles du verrouillage automatique (délais)
 ├── usage.ts                 Jauges de l'espace sur le serveur (cache, archive) : niveaux, seuils
 ├── autoLock.ts              Hook useAutoLock : arrière-plan et inactivité
@@ -194,19 +232,31 @@ src/
 │   ├── useSheets.ts         Feuilles d'un écran (sheets.ts branché sur React)
 │   ├── useModalClosed.ts    Signale qu'une fenêtre modale est tout à fait fermée
 │   ├── Button.tsx           Boutons (principal, secondaire, discret)
-│   ├── FileRow.tsx          Ligne de fichier, vignette et état (archivé, rappel en cours)
+│   ├── FileRow.tsx          Ligne de fichier (ou case à cocher), vignette et état (archivé, rappel en cours)
 │   ├── FolderHeader.tsx     En-tête de dossier (retour, titre)
 │   ├── States.tsx           Dossier vide, erreur, avertissement, bandeaux d'action, de téléchargement et d'envoi
 │   ├── StorageSummary.tsx   Espace sur le serveur (jauges du cache et de l'archive)
 │   └── TextField.tsx        Champ de saisie avec libellé
 ├── browser/                 Morceaux de l'explorateur
 │   ├── useFolder.ts         Dossier affiché et navigation
+│   ├── useFolderView.ts     Recherche, filtre et tri de ce dossier
+│   ├── useSelection.ts      Fichiers choisis
+│   ├── useSelectionActions.ts  Ce qu'on fait des fichiers choisis
 │   ├── useUsage.ts          Espace sur le serveur
+│   ├── useCacheRoom.ts      Place dans le cache, avant un envoi ou un rappel
 │   ├── useFilePicker.ts     Choix de fichiers et ajout à la file d'envois
+│   ├── BrowserHeader.tsx    En-tête (dossier, ou fichiers choisis)
+│   ├── FolderTools.tsx      Champ de recherche et filtre actif
+│   ├── FileList.tsx         Liste des fichiers
+│   ├── SendButton.tsx       Bouton « Envoyer »
+│   ├── SelectionBar.tsx     Actions sur les fichiers choisis
 │   ├── FileSheet.tsx        Menu d'un fichier
+│   ├── ViewSheet.tsx        Tri et filtre
 │   ├── MenuSheets.tsx       Menu général et apparence
 │   ├── UploadsBar.tsx       Bandeau des envois
 │   ├── UploadSheets.tsx     Liste des envois
+│   ├── selectionTexts.ts    Questions et messages des actions sur plusieurs fichiers
+│   ├── viewTexts.ts         Tri et filtre en mots
 │   └── transferTexts.ts     Envois et téléchargements décrits en une ligne
 └── screens/
     ├── SettingsScreen.tsx   Connexion
@@ -220,7 +270,11 @@ test/                        Tests de la logique, par Node
 ├── agoo.test.ts             Tests du client API (faux serveur, faux transferts)
 ├── transferQueue.test.ts    Tests de la file d'envois (faux client, faux stockage)
 ├── queueStore.test.ts       Tests de son enregistrement (app tuée à chaque étape)
-├── download.test.ts         Tests du téléchargement (avancement, annulation, verrouillage)
+├── uploadRetry.test.ts      Tests de la relance des envois coupés (horloge simulée)
+├── download.test.ts         Tests du téléchargement (avancement, annulation, verrouillage, plusieurs fichiers)
+├── saveFolder.test.ts       Tests des noms dans le dossier du téléphone (jamais d'écrasement)
+├── batch.test.ts            Tests de l'action sur plusieurs fichiers (erreurs, arrêt, annulation)
+├── folderView.test.ts       Tests de la recherche, du filtre et du tri
 ├── syncWatch.test.ts        Tests du suivi d'une synchronisation (horloge simulée)
 ├── sheets.test.ts           Tests des feuilles (jamais deux à la fois)
 ├── loginForm.test.ts        Tests du formulaire de connexion
@@ -233,7 +287,7 @@ test-ecrans/                 Tests des écrans, par Jest : l'app entière, avec 
 
 L'UI ne dépend que de l'interface `AgooApi` : le vrai client et le client de démo sont interchangeables.
 
-`src/agoo.ts` n'importe aucun module natif : les accès aux fichiers locaux (taille, envoi, téléchargement) passent par l'interface `FileTransfer`, implémentée avec `expo-file-system` dans `src/files.ts` et par un faux en mémoire dans les tests. C'est ce qui permet de tester le client directement avec Node. Même principe pour les autres modules « sans dépendance native » : `src/transferQueue.ts`, par exemple, reçoit stockage, fichiers et notification de `src/uploads.ts`.
+`src/agoo.ts` et `src/api` n'importent aucun module natif : les accès aux fichiers locaux (taille, envoi, téléchargement) passent par l'interface `FileTransfer`, implémentée avec `expo-file-system` dans `src/files.ts` et par un faux en mémoire dans les tests. C'est ce qui permet de tester le client directement avec Node, d'où aussi l'extension `.ts` dans les imports entre ces modules. Même principe pour les autres modules « sans dépendance native » : `src/transferQueue.ts`, par exemple, reçoit stockage, fichiers et notification de `src/uploads.ts`.
 
 Les **tests d'écran** (`test-ecrans/`) affichent l'app entière et la pilotent comme le ferait un doigt, sur une horloge simulée. Seuls les modules natifs et le serveur sont remplacés (`preparation.ts`, `faux-serveur.ts`) ; une requête vers une adresse non prévue fait échouer le test. Ils tournent avec le préréglage Android : sur iOS, une feuille ne lance l'action choisie qu'à la fin de son animation, que Jest ne joue pas.
 
@@ -268,14 +322,15 @@ Audit de sécurité du 2026-12-07 : [docs/audit-securite-2026-12-07.md](docs/aud
 
 - Seules les URL **HTTPS** sont acceptées ; Android et iOS bloquent le trafic en clair dans les builds de production.
 - Les identifiants ne quittent jamais l'appareil, hormis vers le serveur agOO configuré. Les requêtes d'API ne suivent une redirection que vers ce même serveur : le mot de passe et le jeton ne partent jamais ailleurs (sauf limite des transferts natifs, voir l'audit).
-- Stockage via `expo-secure-store` (Keychain iOS / Keystore Android), optionnellement verrouillé par biométrie. Sur iOS, les identifiants restent sur l'appareil (ni sauvegarde, ni migration vers un autre appareil). Un échec d'enregistrement (empreinte annulée...) est affiché à l'écran.
+- Stockage via `expo-secure-store` (Keychain iOS / Keystore Android), optionnellement verrouillé par biométrie. Sur iOS, les identifiants restent sur l'appareil (ni sauvegarde, ni migration vers un autre appareil). Un échec d'enregistrement (empreinte annulée...) est affiché à l'écran, comme des identifiants qui n'auraient pas pu être effacés à la déconnexion.
 - Le mot de passe enregistré n'est jamais affiché : après une session perdue, le champ reste vide (« Mot de passe enregistré ») et, laissé vide, le mot de passe enregistré n'est utilisé que pour le même serveur, le même espace et le même identifiant (`src/loginForm.ts`).
 - Pas de sauvegarde Android des données de l'app (`allowBackup: false`) : ni fichiers en attente d'envoi, ni file d'envois.
 - Messages d'erreur sans URL ni texte d'erreur système (chemins, détails techniques) : seuls les messages rédigés pour l'utilisateur sont affichés ou enregistrés.
 - Verrouillage activé : la notification de transfert Android n'affiche pas le nom des fichiers, et rien ne s'ouvre par-dessus l'écran verrouillé (questions, feuille de partage). Quitter cet écran sans déverrouiller (« Se déconnecter », « Utiliser un autre compte ») demande confirmation.
 - Verrouillage automatique (arrière-plan, inactivité) et contenu masqué dans le sélecteur d'apps quand le verrouillage est activé (voir [Verrouillage](#verrouillage)).
+- Une suppression ne vise jamais la racine de l'espace ; celle de plusieurs fichiers revérifie avant chaque requête qu'il s'agit bien d'un fichier du dossier.
 - Les noms de fichiers reçus du serveur sont assainis : un téléchargement ne peut pas écrire en dehors de son dossier dans le cache.
-- Fichiers locaux nettoyés : un fichier en attente d'envoi (dossier `agoo-uploads`) est supprimé dès qu'il est envoyé, que son envoi est annulé, ou à la déconnexion ; les téléchargements (dossier `agoo-downloads` du cache) sont effacés avant le téléchargement suivant, à la déconnexion et au démarrage.
+- Fichiers locaux nettoyés : un fichier en attente d'envoi (dossier `agoo-uploads`) est supprimé dès qu'il est envoyé, que son envoi est annulé, ou à la déconnexion ; les téléchargements (dossier `agoo-downloads` du cache) sont effacés avant le téléchargement suivant, à la déconnexion et au démarrage (aussitôt copiés, pour ceux qu'on enregistre dans un dossier du téléphone).
 - Permissions Android réduites au nécessaire : Internet, biométrie, et pour les transferts le service de premier plan et la notification ; message Face ID en français.
 
 ## État du projet
@@ -302,7 +357,9 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 - [x] Session renouvelée seule quand le jeton expire.
 - [x] Téléchargement suivi et annulable.
 - [x] Fin d'une synchronisation annoncée.
-- [ ] Tester sur téléphone : coupure réseau pendant un envoi, app tuée pendant un envoi, notification Android (13, 14 et 15), et ce qu'a apporté la [phase 1](docs/phases/phase-1-fiabilite.md#à-tester-par-toi-après-le-goal).
+- [x] Recherche, tri et filtre dans un dossier.
+- [x] Plusieurs fichiers à la fois : enregistrer sur le téléphone, rappeler, supprimer.
+- [ ] Tester sur téléphone : coupure réseau pendant un envoi, app tuée pendant un envoi, notification Android (13, 14 et 15), et ce qu'ont apporté la [phase 1](docs/phases/phase-1-fiabilite.md#à-tester-par-toi-après-le-goal) et la [phase 2](docs/phases/phase-2-confort.md#à-tester-par-toi-après-le-goal).
 - [ ] Validation du déplacement de fichiers sur un vrai serveur.
 - [x] Affichage de l'espace sur le serveur (cache et archive), dans le menu ⋯.
 - [x] Prévenir avant un envoi qui ne tient pas dans le cache (même calcul que le client Python, envois en file compris).
@@ -314,19 +371,20 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 
 - [x] Gestion des erreurs et des états de chargement factorisée dans `BrowserScreen` : `runFileAction` (suppression, rappel, déplacement : indicateur sur la ligne, confirmation, dossier rafraîchi, erreur), et `folderChanged` (`src/browser/useFolder.ts`) pour rafraîchir un dossier modifié, même quitté entre-temps.
 - [x] `BrowserScreen` découpé (de plus de 1 000 à moins de 500 lignes) : dossier, espace, envois et feuilles sont dans `src/browser/`.
+- [x] `src/agoo.ts` découpé (de plus de 1 000 à moins de 500 lignes) : le reste est dans `src/api/`.
 - [ ] Remplacer l'aiguillage d'écrans fait à la main dans `App.tsx` par une vraie navigation (Expo Router).
 - [x] Ne plus détecter le conflit d'envoi en cherchant « existe déjà » dans le message d'erreur : utiliser un code d'erreur typé.
 - [x] Éviter de charger le fichier entier en mémoire lors de l'envoi (envoi natif depuis le fichier).
 - [x] Cache des listes de dossiers : les 30 derniers dossiers ouverts sont gardés en mémoire (jamais sur l'appareil) et réaffichés aussitôt, pendant que le serveur est relu. Un dossier modifié ailleurs (envoi terminé, déplacement) est oublié ; une synchronisation vide tout le cache.
 - [x] Linter et formateur (ESLint avec les règles d'Expo, Prettier), lancés par l'intégration continue (`npm run lint`, aucun avertissement toléré). Configuration : `eslint.config.js`, `.prettierrc`.
-- [ ] Rendre le code compatible avec React Compiler, puis l'activer : les règles `react-hooks/refs` et `react-hooks/set-state-in-effect` sont désactivées dans `eslint.config.js` en attendant (6 cas, voulus aujourd'hui).
+- [ ] Rendre le code compatible avec React Compiler, puis l'activer : les règles `react-hooks/refs` et `react-hooks/set-state-in-effect` sont désactivées dans `eslint.config.js` en attendant (11 cas, voulus aujourd'hui).
 - [ ] Passer au SDK 58 d'Expo (sorti) : **décision réservée au propriétaire du dépôt, Sisiphus-o0**. D'ici là, le projet reste sur le SDK 57, que cible `AGENTS.md`.
 
 ### Publication
 
 - [x] Tests automatisés du client API, de la file d'envois, des règles de verrouillage et du formulaire de connexion (`npm test`).
 - [x] Tests automatisés du stockage des identifiants (`test/credentials.test.ts` : protection des entrées, échec d'enregistrement, déverrouillage).
-- [x] Tests automatisés des écrans (`npm run test:ecrans`) : connexion, navigation, transferts, questions, verrouillage.
+- [x] Tests automatisés des écrans (`npm run test:ecrans`) : connexion, navigation, recherche, sélection, transferts, questions, verrouillage.
 - [x] Icônes de l'app : piste B « Le casier » ; les pistes A et C restent disponibles (voir [docs/logo](docs/logo/README.md)).
 - [x] Écran de démarrage, clair et sombre, avec le logo.
 - [x] APK Android de test construit par GitHub Actions (signé avec la clé de debug).

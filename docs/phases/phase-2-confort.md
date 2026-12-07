@@ -1,6 +1,6 @@
 # Phase 2 — Confort : plusieurs fichiers d'un coup, et les retrouver
 
-> **Statut** : 🚧 en cours, lancée le 07/12/2026
+> **Statut** : ✅ terminée le 07/12/2026 (22:20 – 23:18) : les huit lots sont faits
 > **Lancer** : `/clear`, puis `/goal lis et applique docs/phases/phase-2-confort.md ; le goal est fini quand chaque lot est ✅, ⚠️ ou « pas commencé » et que le bilan est poussé (un lot ⚠️ compte comme fini, rien n'attend de réponse de ma part)`
 >
 > **Chaque lot se termine par** : tests → factoriser → sous-agent `/simplify` → la barrière verte (plus bas) → relecture de
@@ -160,7 +160,7 @@ téléphone, ce que des tests ne peuvent qu'imiter. Il est à part, pour ne rien
   - Essayé le 07/12 : Node charge ces fichiers sans rien ajouter si les imports entre eux portent l'extension (`from './erreurs.ts'`), avec
     `"allowImportingTsExtensions": true` dans `tsconfig.json`. Types, lint, Node 26, Jest et Metro passent. La CI le dira pour Node 22 (règle 7).
 
-- [ ] **Lot 8 — Documentation, bilan**
+- [x] **Lot 8 ✅ — Documentation, bilan**
   - README (fonctions, architecture, limites, cases cochées) ; le bilan, avec le résultat de la CI.
 
 ## Contraintes propres à cette phase
@@ -189,6 +189,8 @@ Quand tu pourras, avec l'APK de la CI (onglet **Actions › APK Android**). Rien
   dans un dossier du téléphone, deux fois de suite : quatre fichiers, lisibles, avec leur bonne extension.
 - **Avec un vrai compte, sur des fichiers sans valeur** : couper le réseau 10 s pendant un gros envoi (il doit continuer seul) ; rappeler
   deux fichiers, synchroniser.
+- **Ajouté pendant le goal** : en démo, un appui long sur un fichier (il doit rester coché une fois le doigt relevé) et chercher « ete » dans
+  « Photos » (les quatre « Été ») ; avec un vrai compte, supprimer deux fichiers sans valeur d'un coup.
 
 ## Journal du goal
 
@@ -242,7 +244,62 @@ Quand tu pourras, avec l'APK de la CI (onglet **Actions › APK Android**). Rien
   lignes au plus. Aucun test n'a été touché ; ligne à ligne, seules les signatures changent. Les bundles iOS et Android se construisent.
 - La CI du lot 5, qui importait déjà des modules en `.ts`, est verte : Node 22 les accepte.
 
+**Lot 8** (23:12 – 23:18) ✅
+- README relu affirmation par affirmation. La CI du dernier push de code (`e731226`, lot 7) est verte, APK construit.
+
 ## Bilan
 
-_Rempli à la fin : ce qui est fait, ce qui reste, les choix faits seul, les questions, les remarques pour la phase suivante, l'état
-des lieux du dépôt._
+### Fait
+
+Les huit lots, en une heure environ. De 393 tests à **665** : 407 avec Node, 258 sur les écrans.
+
+| Lot | Commit | Ce qui change pour l'utilisateur |
+| --- | --- | --- |
+| 1 | `5f1161e` | Une coupure de quelques secondes n'arrête plus un envoi ; coupé plus longtemps, il repart seul |
+| 2 | `2c62485` | Chercher, trier et filtrer dans un dossier |
+| 3 | `f73805f` | Choisir plusieurs fichiers, et les rappeler d'un coup |
+| 4 | `cfc1226` | Les supprimer d'un coup |
+| 5 | `18750e5` | Les enregistrer dans un dossier du téléphone |
+| 6 | `b470226` | Cinq petits défauts (lien invalide, trousseau en panne, sélecteur de fichiers, tailles, suivi de synchronisation) |
+| 7 | `e731226` | (`src/agoo.ts` : 471 lignes) |
+
+**CI** : celle du dernier push de code (`e731226`, lot 7) est verte, APK construit. Celles des lots 1, 3 et 6 ont été annulées par le push suivant, les autres sont vertes.
+
+### Reste
+
+Rien des lots. Tout est vérifié par des tests, sauf le doigt relevé après un appui long, qu'ils ne reproduisent pas (lot 3). **Rien ne l'est
+encore sur un téléphone ni sur le vrai serveur** : voir « À tester par toi », plus haut. Les trois points les plus incertains :
+
+- **Enregistrer dans un dossier du téléphone** : les tests imitent le code natif d'Expo, lu mais jamais essayé.
+- **Supprimer plusieurs fichiers** : l'app refuse un fichier dont le chemin, donné par le serveur, n'est pas dans le dossier affiché. Si le vrai
+  serveur écrivait ses chemins autrement, elle refuserait tout (« n'est pas un fichier de ce dossier »), sans rien supprimer.
+- **Chercher sans accents** : seul endroit qui dépend encore du moteur du téléphone (`normalize`).
+
+### Choix faits seul
+
+Le détail est au journal. Les plus discutables :
+
+- « Annuler » pendant un rappel, une suppression ou un enregistrement l'arrête ; le verrouillage, lui, le laisse finir ;
+- rien n'est jamais supprimé dans le dossier du téléphone, même une copie interrompue : le message dit que le fichier est incomplet ;
+- les 30 minutes d'essais d'un envoi coupé repartent de zéro dès qu'il avance ;
+- un envoi repris alors que le serveur dort essaie 5 fois, sur un peu plus d'une minute, avant d'échouer (c'est la règle du lot 1, appliquée au
+  début d'une reprise) : chaque essai tente de le réveiller.
+
+### Questions
+
+Aucune qui bloque.
+
+### Remarques pour la phase suivante
+
+- **Un seul fichier ou plusieurs, deux comportements** : rappeler un seul fichier ne demande pas confirmation et ne vérifie pas la place dans
+  le cache ; en rappeler plusieurs, si.
+- Suppression de plusieurs fichiers : la vérification « ce n'est pas devenu un dossier » lit la dernière liste affichée. Si l'on ouvre un autre
+  dossier pendant qu'elle continue (après un déverrouillage), il ne reste que l'état du fichier au moment où il a été choisi.
+- Petits doublons laissés : les codes « serveur indisponible » (`batch.ts`, `transferQueue.ts`) et l'ombre des boutons du bas.
+
+### État des lieux du dépôt
+
+- `master`, une seule branche, poussée. **Aucune dépendance ajoutée** ; `tsconfig.json` accepte les imports en `.ts`.
+- Plus aucun fichier de `src` au-dessus de 500 lignes (`BrowserScreen.tsx` : 449).
+- `npm audit --omit=dev` : 11 vulnérabilités modérées, comme à la fin de la phase 1.
+- Aucune décision du propriétaire du dépôt n'a été prise ici.
