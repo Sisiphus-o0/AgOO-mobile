@@ -8,7 +8,8 @@
 // attend son tour.
 import type { IconName } from './ui/Button';
 
-export type SheetName = 'file' | 'menu' | 'appearance' | 'uploads' | 'upload' | 'move' | 'question';
+export type SheetName =
+  'file' | 'menu' | 'view' | 'appearance' | 'uploads' | 'upload' | 'move' | 'question';
 
 export type Question = {
   title: string;

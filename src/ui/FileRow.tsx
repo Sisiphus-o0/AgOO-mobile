@@ -1,18 +1,12 @@
 import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatBytes, type ResourceItem } from '../agoo';
+import { fileState, type FileState } from '../folderView';
 import { fonts, makeStyles, radius, space, TOUCH, useTheme, type Palette } from '../theme';
 import type { IconName } from './Button';
 
-export type FileState = 'folder' | 'online' | 'archived' | 'recalling';
-
-export function fileState(item: ResourceItem): FileState {
-  if (item.isDir) return 'folder';
-  if (item.unarchiveAsked) return 'recalling';
-  if (item.isOffline) return 'archived';
-  return 'online';
-}
+const TILE = 40;
 
 const EXTENSION_ICONS: [RegExp, IconName][] = [
   [/\.(jpe?g|png|gif|heic|heif|webp|bmp|tiff?|svg)$/i, 'image-outline'],
@@ -42,7 +36,7 @@ function tileColors(state: FileState, c: Palette): { fg: string; bg: string } {
   }
 }
 
-export function FileTile({ item, size = 40 }: { item: ResourceItem; size?: number }) {
+export function FileTile({ item, size = TILE }: { item: ResourceItem; size?: number }) {
   const { colors } = useTheme();
   const styles = useStyles();
   const state = fileState(item);
@@ -132,6 +126,12 @@ export default function FileRow({
   );
 }
 
+// Entre deux lignes d'une liste.
+export function RowSeparator() {
+  const styles = useStyles();
+  return <View style={styles.separator} />;
+}
+
 const useStyles = makeStyles(({ colors }) => ({
   row: {
     flexDirection: 'row',
@@ -148,4 +148,10 @@ const useStyles = makeStyles(({ colors }) => ({
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   pill: { borderRadius: radius.pill, paddingHorizontal: space.sm, paddingVertical: 1 },
   pillText: { fontFamily: fonts.medium, fontSize: 12, lineHeight: 16 },
+  // Commence après la vignette, comme dans les listes natives.
+  separator: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: colors.line,
+    marginLeft: space.lg + TILE + space.md,
+  },
 }));

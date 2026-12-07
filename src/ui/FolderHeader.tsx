@@ -60,6 +60,12 @@ export default function FolderHeader({ path, onBack, left, right, children }: Pr
   );
 }
 
+// Boutons côte à côte en haut à droite (HeaderIconButton).
+export function HeaderButtons({ children }: { children: ReactNode }) {
+  const styles = useStyles();
+  return <View style={styles.buttons}>{children}</View>;
+}
+
 export function HeaderIconButton({
   icon,
   label,
@@ -105,12 +111,13 @@ const useStyles = makeStyles(({ colors }) => ({
     minHeight: TOUCH,
   },
   backLabel: { fontFamily: fonts.medium, fontSize: 16, color: colors.petrol },
+  // La dernière icône, centrée dans son bouton, s'aligne sur le bord du titre.
+  buttons: { flexDirection: 'row', marginRight: -10 },
   iconButton: {
     width: TOUCH,
     height: TOUCH,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: -10,
   },
   pressed: { opacity: 0.55 },
 }));

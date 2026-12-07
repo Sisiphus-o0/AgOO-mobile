@@ -83,7 +83,7 @@ téléphone, ce que des tests ne peuvent qu'imiter. Il est à part, pour ne rien
   - Tests : coupure qui dure 1, 4 et 5 essais ; pendant la demande, pendant la recréation, au début d'une reprise ; compteur remis à
     zéro ; création neuve non rejouée ; minuteur (2 min, 30 min, arrière-plan, rien à relancer) ; aucune boucle.
 
-- [ ] **Lot 2 — Chercher et trier dans un dossier**
+- [x] **Lot 2 ✅ — Chercher et trier dans un dossier**
   - Un module sans dépendance (`src/folderView.ts`, par exemple) reçoit la liste du dossier et rend ce qu'il faut afficher.
   - **Chercher** : une loupe dans l'en-tête ouvre un champ « Rechercher dans ce dossier ». Sans majuscules ni accents (« ete » trouve
     « Été »), mots dans n'importe quel ordre, dossiers compris. Changer de dossier l'efface ; le bouton retour d'Android le ferme avant de
@@ -200,6 +200,12 @@ Quand tu pourras, avec l'APK de la CI (onglet **Actions › APK Android**). Rien
 - Le minuteur est dans `src/uploadRetry.ts`. Choix fait seul : ses 30 minutes repartent de zéro quand un envoi avance (un gros envoi peut être
   coupé plusieurs fois) ou quand il est relancé autrement ; jamais parce qu'un essai du minuteur a échoué.
 - La liste des envois dit « Connexion perdue. L'envoi repartira de lui-même. », au lieu de promettre le seul retour dans l'app.
+
+**Lot 2** (22:31 – 22:37) ✅
+- La logique est dans `src/folderView.ts` ; la liste de l'explorateur est sortie dans `src/browser/FileList.tsx` (`BrowserScreen.tsx` : 457 lignes).
+- Choix faits seul : le tri n'a plus de `localeCompare` du tout, sélecteur de dossier compris ; « œ » se trouve en tapant « oe » ; le clavier de
+  la recherche se ferme quand l'app se verrouille (il serait resté par-dessus l'écran verrouillé).
+- La démo a un dossier « Photos » de huit fichiers, archivés ou non.
 
 ## Bilan
 

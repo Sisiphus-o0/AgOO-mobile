@@ -19,6 +19,8 @@ type Props = Pick<SheetControls, 'sheets' | 'sheetProps'> & {
   account?: Account;
   usage: UsageState;
   isDemo?: boolean;
+  // Tri et filtre en cours, en quelques mots.
+  viewHint: string;
   onSync: () => void;
   onLogout: () => void;
 };
@@ -41,7 +43,7 @@ export function logoutLabel(isDemo?: boolean): string {
 
 // Menu de l'explorateur (compte, espace, actions) et choix de l'apparence.
 export default function MenuSheets(props: Props) {
-  const { sheets, sheetProps, account, usage, isDemo, onSync, onLogout } = props;
+  const { sheets, sheetProps, account, usage, isDemo, viewHint, onSync, onLogout } = props;
   const themePreference = useThemePreference();
   return (
     <>
@@ -56,6 +58,12 @@ export default function MenuSheets(props: Props) {
             icon: 'sync-outline',
             hint: 'Archive les fichiers envoyés et récupère ceux dont le rappel est demandé.',
             onPress: onSync,
+          },
+          {
+            label: 'Trier et filtrer',
+            icon: 'funnel-outline',
+            hint: viewHint,
+            onPress: () => sheets.open('view'),
           },
           {
             label: 'Apparence',

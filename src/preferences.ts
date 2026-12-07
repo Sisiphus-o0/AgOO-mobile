@@ -2,6 +2,7 @@
 // dossier Documents. Lecture synchrone : l'apparence choisie est connue
 // dès le premier affichage, sans clignotement du mauvais thème.
 import { File, Paths } from 'expo-file-system';
+import { isSortOrder, type SortOrder } from './folderView';
 
 export type ThemePreference = 'light' | 'dark' | 'system';
 
@@ -10,9 +11,11 @@ export type Preferences = {
   // Autorisation des notifications déjà demandée (Android 13+) : on ne
   // la redemande pas à chaque envoi.
   notificationsAsked: boolean;
+  // Ordre des fichiers dans un dossier.
+  sort: SortOrder;
 };
 
-const DEFAULTS: Preferences = { theme: 'system', notificationsAsked: false };
+const DEFAULTS: Preferences = { theme: 'system', notificationsAsked: false, sort: 'name' };
 const FILE_NAME = 'agoo-preferences.json';
 
 function preferencesFile(): File {
@@ -31,6 +34,7 @@ export function loadPreferences(): Preferences {
     return {
       theme: isThemePreference(data?.theme) ? data.theme : DEFAULTS.theme,
       notificationsAsked: data?.notificationsAsked === true,
+      sort: isSortOrder(data?.sort) ? data.sort : DEFAULTS.sort,
     };
   } catch {
     return { ...DEFAULTS };

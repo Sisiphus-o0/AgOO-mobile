@@ -4,12 +4,6 @@ import { isSessionExpiredError, userMessage, type AgooApi, type ResourceItem } f
 import { FolderCache } from '../folderCache';
 import { parentPath } from '../ui/FolderHeader';
 
-// Dossiers d'abord, puis tri alphabétique.
-function byName(a: ResourceItem, b: ResourceItem): number {
-  if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-  return a.name.localeCompare(b.name);
-}
-
 // Dossier affiché dans l'explorateur : son contenu, et la navigation.
 // onRead : un dossier vient d'être lu, le serveur répond donc.
 export function useFolder(client: AgooApi, onRead: () => void) {
@@ -47,7 +41,6 @@ export function useFolder(client: AgooApi, onRead: () => void) {
       const list = await client.listResources(target);
       onReadRef.current();
       if (!isCurrent()) return;
-      list.sort(byName);
       cache.set(target, list);
       setItems(list);
     } catch (e) {

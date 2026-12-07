@@ -40,56 +40,39 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function folder(name: string, children: MockNode[]): MockNode {
+  return { name, isDir: true, size: 0, isOffline: false, unarchiveAsked: false, children };
+}
+
+function file(
+  name: string,
+  size: number,
+  state: 'online' | 'archived' | 'recalling' = 'online'
+): MockNode {
+  const isOffline = state !== 'online';
+  return { name, isDir: false, size, isOffline, unarchiveAsked: state === 'recalling' };
+}
+
 function buildDemoTree(): MockNode[] {
   return [
-    {
-      name: 'Documents',
-      isDir: true,
-      size: 0,
-      isOffline: false,
-      unarchiveAsked: false,
-      children: [
-        {
-          name: 'rapport-mensuel.txt',
-          isDir: false,
-          size: 12_400,
-          isOffline: false,
-          unarchiveAsked: false,
-        },
-        {
-          name: 'notes-reunion.txt',
-          isDir: false,
-          size: 3_100,
-          isOffline: false,
-          unarchiveAsked: false,
-        },
-      ],
-    },
-    {
-      name: 'Sauvegardes',
-      isDir: true,
-      size: 0,
-      isOffline: false,
-      unarchiveAsked: false,
-      children: [
-        {
-          name: 'sauvegarde-2024.txt',
-          isDir: false,
-          size: 850_000_000,
-          isOffline: true,
-          unarchiveAsked: false,
-        },
-        {
-          name: 'sauvegarde-2025.txt',
-          isDir: false,
-          size: 620_000_000,
-          isOffline: false,
-          unarchiveAsked: false,
-        },
-      ],
-    },
-    { name: 'inventaire.csv', isDir: false, size: 45_000, isOffline: false, unarchiveAsked: false },
-    { name: 'config.json', isDir: false, size: 2_048, isOffline: false, unarchiveAsked: false },
+    folder('Documents', [file('rapport-mensuel.txt', 12_400), file('notes-reunion.txt', 3_100)]),
+    // De quoi essayer la recherche, le tri et la sélection.
+    folder('Photos', [
+      file('Été 1.jpg', 3_200_000),
+      file('Été 2.jpg', 2_900_000, 'archived'),
+      file('Été 10.jpg', 4_100_000, 'archived'),
+      file('Été 11.jpg', 3_700_000),
+      file('Noël 2.jpg', 2_400_000, 'archived'),
+      file('Noël 1.jpg', 2_600_000, 'recalling'),
+      file('Anniversaire.mp4', 380_000_000),
+      file('Mariage, film entier.mp4', 12 * GB, 'archived'),
+    ]),
+    folder('Sauvegardes', [
+      file('sauvegarde-2024.txt', 850_000_000, 'archived'),
+      file('sauvegarde-2025.txt', 620_000_000),
+    ]),
+    file('inventaire.csv', 45_000),
+    file('config.json', 2_048),
   ];
 }
 

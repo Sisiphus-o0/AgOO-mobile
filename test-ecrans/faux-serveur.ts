@@ -26,8 +26,16 @@ function item(path: string, isDir: boolean, size: number): ResourceItem {
   return { name, path: `/${path}`, size, isDir, isOffline: false, unarchiveAsked: false };
 }
 
-export function remoteFile(path: string, size = 2_048): ResourceItem {
-  return item(path, false, size);
+export function remoteFile(
+  path: string,
+  size = 2_048,
+  state: 'online' | 'archived' | 'recalling' = 'online'
+): ResourceItem {
+  return {
+    ...item(path, false, size),
+    isOffline: state !== 'online',
+    unarchiveAsked: state === 'recalling',
+  };
 }
 
 export function remoteFolder(path: string): ResourceItem {

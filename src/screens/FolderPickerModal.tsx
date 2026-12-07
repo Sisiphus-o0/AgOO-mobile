@@ -17,9 +17,10 @@ import {
   type AgooApi,
   type ResourceItem,
 } from '../agoo';
+import { sortItems } from '../folderView';
 import { fonts, makeStyles, space, TOUCH, useTheme } from '../theme';
 import Button from '../ui/Button';
-import FileRow from '../ui/FileRow';
+import FileRow, { RowSeparator } from '../ui/FileRow';
 import FolderHeader, { folderTitle, parentPath } from '../ui/FolderHeader';
 import { EmptyState, ErrorNotice } from '../ui/States';
 import { useModalClosed } from '../ui/useModalClosed';
@@ -96,7 +97,8 @@ function FolderPicker({
     try {
       const list = await client.listResources(target);
       if (!isCurrent()) return;
-      setFolders(list.filter((i) => i.isDir).sort((a, b) => a.name.localeCompare(b.name)));
+      const subfolders = list.filter((i) => i.isDir);
+      setFolders(sortItems(subfolders, 'name'));
     } catch (e: any) {
       if (!isCurrent() || isSessionExpiredError(e)) return;
       setError(userMessage(e));
@@ -145,7 +147,7 @@ function FolderPicker({
         data={folders}
         keyExtractor={(item) => item.path}
         contentContainerStyle={styles.listContent}
-        ItemSeparatorComponent={Separator}
+        ItemSeparatorComponent={RowSeparator}
         ListEmptyComponent={
           error ? null : loading ? (
             <ActivityIndicator style={styles.loader} color={colors.petrol} />
@@ -175,11 +177,6 @@ function FolderPicker({
   );
 }
 
-function Separator() {
-  const styles = useStyles();
-  return <View style={styles.separator} />;
-}
-
 const useStyles = makeStyles(({ colors }) => ({
   flex: { flex: 1, backgroundColor: colors.mist },
   listContent: { flexGrow: 1 },
@@ -187,11 +184,6 @@ const useStyles = makeStyles(({ colors }) => ({
   cancel: { minHeight: TOUCH, justifyContent: 'center' },
   cancelLabel: { fontFamily: fonts.medium, fontSize: 16, color: colors.petrol },
   pressed: { opacity: 0.55 },
-  separator: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: colors.line,
-    marginLeft: space.lg + 40 + space.md,
-  },
   loader: { marginTop: 64 },
   bar: {
     paddingHorizontal: space.lg,

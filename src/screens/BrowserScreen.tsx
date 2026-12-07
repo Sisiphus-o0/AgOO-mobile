@@ -1,24 +1,21 @@
 import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React, { useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  FlatList,
-  Pressable,
-  RefreshControl,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { isSessionExpiredError, userMessage, type AgooApi, type ResourceItem } from '../agoo';
+import FileList from '../browser/FileList';
 import FileSheet from '../browser/FileSheet';
+import FolderTools from '../browser/FolderTools';
 import MenuSheets, { logoutLabel, type Account } from '../browser/MenuSheets';
 import { describeDownload } from '../browser/transferTexts';
 import UploadsBar from '../browser/UploadsBar';
 import UploadSheets from '../browser/UploadSheets';
 import { useFilePicker } from '../browser/useFilePicker';
 import { useFolder } from '../browser/useFolder';
+import { useFolderView } from '../browser/useFolderView';
 import { useUsage } from '../browser/useUsage';
+import ViewSheet from '../browser/ViewSheet';
+import { describeView } from '../browser/viewTexts';
 import { downloadFraction } from '../download';
 import { useDownloads } from '../downloads';
 import { useSyncWatcher } from '../syncs';
@@ -26,16 +23,9 @@ import { cancelledUploads } from '../texts';
 import { fonts, makeStyles, radius, space, TOUCH, useTheme } from '../theme';
 import type { TransferQueue } from '../transferQueue';
 import FileRow from '../ui/FileRow';
-import FolderHeader, { HeaderIconButton, parentPath } from '../ui/FolderHeader';
+import FolderHeader, { HeaderButtons, HeaderIconButton, parentPath } from '../ui/FolderHeader';
 import QuestionSheet from '../ui/QuestionSheet';
-import {
-  DownloadBar,
-  EmptyState,
-  ErrorNotice,
-  Tag,
-  TransferBar,
-  WarningNotice,
-} from '../ui/States';
+import { DownloadBar, ErrorNotice, Tag, TransferBar, WarningNotice } from '../ui/States';
 import { useSheets } from '../ui/useSheets';
 import { useUploads, type UploadEntry } from '../uploads';
 import { meter } from '../usage';
@@ -84,7 +74,8 @@ export default function BrowserScreen({
 
   // Le serveur répond : les envois coupés repartent.
   const folder = useFolder(client, () => queue.retryNetworkFailures());
-  const { path, items, loading, error, load, navigate, folderChanged } = folder;
+  const { path, error, load, navigate, folderChanged } = folder;
+  const view = useFolderView(path, folder.items, locked);
   const { usage, readUsage, refreshUsage } = useUsage(client);
   const { downloads, download } = useDownloads(client, hidden);
   const { entries: uploads, progress } = useUploads(queue, uploadAccount);
@@ -96,7 +87,9 @@ export default function BrowserScreen({
     uploadAccount,
     sheets,
     path,
-    items,
+    // Tout le dossier, et non ce qu'un filtre laisse voir : un fichier caché
+    // ne doit pas être remplacé sans question.
+    items: folder.items,
     usage,
     readUsage,
   });
@@ -318,14 +311,18 @@ export default function BrowserScreen({
         path={path}
         onBack={() => navigate(parentPath(path))}
         right={
-          <HeaderIconButton
-            icon="ellipsis-horizontal-circle-outline"
-            label="Menu"
-            onPress={openMenu}
-          />
+          <HeaderButtons>
+            <HeaderIconButton icon="search-outline" label="Rechercher" onPress={view.openSearch} />
+            <HeaderIconButton
+              icon="ellipsis-horizontal-circle-outline"
+              label="Menu"
+              onPress={openMenu}
+            />
+          </HeaderButtons>
         }
       >
         {isDemo && <Tag text="Démo : fichiers fictifs, aucun serveur contacté" />}
+        <FolderTools view={view} />
       </FolderHeader>
 
       {cacheMeter?.level === 'full' && (
@@ -338,35 +335,11 @@ export default function BrowserScreen({
 
       {error && <ErrorNotice message={error} onRetry={load} />}
 
-      <FlatList
-        style={styles.flex}
-        data={items}
-        keyExtractor={(item) => item.path}
-        contentContainerStyle={[
-          styles.listContent,
-          { paddingBottom: insets.bottom + bottomHeight + space.xl },
-        ]}
-        refreshControl={
-          <RefreshControl
-            refreshing={loading && items.length > 0}
-            onRefresh={load}
-            tintColor={colors.petrol}
-            colors={[colors.petrol]}
-          />
-        }
-        ItemSeparatorComponent={Separator}
-        ListEmptyComponent={
-          error ? null : loading ? (
-            <ActivityIndicator style={styles.loader} color={colors.petrol} />
-          ) : (
-            <EmptyState
-              icon="folder-open-outline"
-              title="Ce dossier est vide"
-              text="Touche « Envoyer » pour y ajouter un fichier de ton téléphone."
-            />
-          )
-        }
-        renderItem={({ item }) => (
+      <FileList
+        folder={folder}
+        view={view}
+        bottomSpace={insets.bottom + bottomHeight + space.xl}
+        renderItem={(item) => (
           <FileRow
             item={item}
             onPress={() => openItem(item)}
@@ -416,9 +389,12 @@ export default function BrowserScreen({
         account={account}
         usage={usage}
         isDemo={isDemo}
+        viewHint={describeView(view)}
         onSync={synchronize}
         onLogout={confirmLogout}
       />
+
+      <ViewSheet sheetProps={sheetProps} view={view} />
 
       <UploadSheets
         sheets={sheets}
@@ -453,21 +429,8 @@ export default function BrowserScreen({
   );
 }
 
-function Separator() {
-  const styles = useStyles();
-  return <View style={styles.separator} />;
-}
-
 const useStyles = makeStyles(({ colors }) => ({
   flex: { flex: 1, backgroundColor: colors.mist },
-  listContent: { flexGrow: 1 },
-  // Le séparateur commence après la vignette, comme dans les listes natives.
-  separator: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: colors.line,
-    marginLeft: space.lg + 40 + space.md,
-  },
-  loader: { marginTop: 64 },
   bottom: {
     position: 'absolute',
     left: space.lg,

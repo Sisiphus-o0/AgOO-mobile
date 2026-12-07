@@ -1,7 +1,8 @@
 import React from 'react';
 import type { ResourceItem } from '../agoo';
+import { fileState } from '../folderView';
 import ActionSheet, { type SheetAction } from '../ui/ActionSheet';
-import { describeFile, fileState, FileTile } from '../ui/FileRow';
+import { describeFile, FileTile } from '../ui/FileRow';
 import type { SheetControls } from '../ui/useSheets';
 
 type FileAction = (item: ResourceItem) => void;
