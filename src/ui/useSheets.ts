@@ -1,6 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Sheets, type SheetName } from '../sheets';
 
+export type SheetControls = ReturnType<typeof useSheets>;
+
 // Feuilles d'un écran (voir sheets.ts) : elles se ferment quand l'app se
 // verrouille, et les questions posées sont refusées quand il disparaît.
 export function useSheets(locked: boolean) {

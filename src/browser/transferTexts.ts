@@ -1,0 +1,52 @@
+// Transferts, en une ligne.
+import { formatBytes } from '../agoo';
+import { downloadFraction, type DownloadSnapshot } from '../download';
+import type { UploadEntry, UploadProgress } from '../uploads';
+import { folderTitle } from '../ui/FolderHeader';
+
+// « 50 % · 512 o sur 1,0 Ko »
+function describeProgress(done: number, total: number): string {
+  return `${Math.floor((done / total) * 100)} % · ${formatBytes(done)} sur ${formatBytes(total)}`;
+}
+
+// État d'un envoi (liste des envois).
+export function describeUpload(entry: UploadEntry, progress?: UploadProgress): string {
+  const destination = `vers ${folderTitle(entry.folder)}`;
+  if (entry.state === 'running') {
+    if (!progress || progress.total <= 0) return `Envoi en cours, ${destination}`;
+    return `${describeProgress(progress.sent, progress.total)}, ${destination}`;
+  }
+  if (entry.state === 'queued') return `En attente, ${destination}`;
+  if (entry.failure === 'conflict')
+    return `Un fichier du même nom existe déjà dans ${folderTitle(entry.folder)}.`;
+  if (entry.failure === 'network') return "Connexion perdue. Nouvel essai au retour dans l'app.";
+  if (entry.failure === 'unavailable')
+    return "Le serveur ne répond pas. Nouvel essai au retour dans l'app.";
+  return `Échec : ${entry.error ?? 'erreur inconnue'}`;
+}
+
+// Envois de la file, par état.
+export function sortUploads(uploads: UploadEntry[]) {
+  return {
+    running: uploads.find((e) => e.state === 'running'),
+    waiting: uploads.filter((e) => e.state === 'queued'),
+    failed: uploads.filter((e) => e.state === 'failed'),
+  };
+}
+
+// « 2 en attente », « 1 en échec »
+export function countUploads(uploads: UploadEntry[]): string[] {
+  const { waiting, failed } = sortUploads(uploads);
+  return [
+    ...(waiting.length > 0 ? [`${waiting.length} en attente`] : []),
+    ...(failed.length > 0 ? [`${failed.length} en échec`] : []),
+  ];
+}
+
+// Avancement d'un téléchargement.
+export function describeDownload(download: DownloadSnapshot): string | undefined {
+  const { received, total } = download;
+  if (received === 0) return undefined;
+  if (total === null || downloadFraction(download) === null) return formatBytes(received);
+  return describeProgress(received, total);
+}

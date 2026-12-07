@@ -151,7 +151,7 @@ téléphone se font après, avec l'APK (« À tester par toi »).
     pas).
   - Tests d'écran : chaque question, ses deux réponses, et sa fermeture au verrouillage.
 
-- [ ] **Lot 8 — `BrowserScreen.tsx` découpé** (demande le lot 2 ✅)
+- [x] ✅ **Lot 8 — `BrowserScreen.tsx` découpé** (demande le lot 2 ✅)
   - Moins de 500 lignes : le dossier affiché, l'espace, les envois et les téléchargements sortent en hooks ou en modules. **Aucun
     changement visible** : les tests d'écran passent sans être modifiés.
 
@@ -254,6 +254,11 @@ Début : lundi 07/12/2026, 18:25. Aucun nouveau lot (sauf le 9) après 22:25.
 - Écran disparu (session perdue) : la question ouverte est refusée aussi, et les fichiers choisis jetés.
 - « Utiliser un autre compte » n'efface les envois qu'à la connexion d'un **autre** compte : le message le dit ainsi.
 - Non testé ici : la fin de l'animation sur iOS (`onDismiss`), que Jest ne joue pas. Même mécanisme qu'avant pour les menus.
+
+**Lot 8** (19:21 – 19:28) ✅
+- De 1 010 à 493 lignes (973 au départ, plus ce que les lots 4 à 7 y avaient ajouté). Le reste est dans `src/browser/`.
+- Les tests d'écran passent sans avoir été touchés. La relecture a comparé l'ancien écran au nouveau : un seul écart, sans effet visible,
+  corrigé.
 
 ## Bilan
 

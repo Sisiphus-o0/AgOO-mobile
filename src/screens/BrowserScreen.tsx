@@ -1,9 +1,7 @@
 import { Ionicons } from '@react-native-vector-icons/ionicons';
-import * as DocumentPicker from 'expo-document-picker';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  BackHandler,
   FlatList,
   Pressable,
   RefreshControl,
@@ -12,39 +10,23 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import {
-  formatBytes,
-  isSessionExpiredError,
-  joinPath,
-  userMessage,
-  type AgooApi,
-  type ResourceItem,
-  type Usage,
-} from '../agoo';
-import { downloadFraction, type DownloadSnapshot } from '../download';
+import { isSessionExpiredError, userMessage, type AgooApi, type ResourceItem } from '../agoo';
+import FileSheet from '../browser/FileSheet';
+import MenuSheets, { logoutLabel, type Account } from '../browser/MenuSheets';
+import { describeDownload } from '../browser/transferTexts';
+import UploadsBar from '../browser/UploadsBar';
+import UploadSheets from '../browser/UploadSheets';
+import { useFilePicker } from '../browser/useFilePicker';
+import { useFolder } from '../browser/useFolder';
+import { useUsage } from '../browser/useUsage';
+import { downloadFraction } from '../download';
 import { useDownloads } from '../downloads';
-import { discardPickedFile, localFileSize } from '../files';
-import { FolderCache } from '../folderCache';
-import { requestTransferNotificationPermission } from '../transferNotification';
-import { pendingBytes, shouldDeleteRemoteAfterCancel, type TransferQueue } from '../transferQueue';
-import { useUploads, type UploadEntry, type UploadProgress } from '../uploads';
 import { useSyncWatcher } from '../syncs';
-import { fitsInCache, meter, uploadRoom, USAGE_CHECK_MS, within, type UsageState } from '../usage';
-import { cancelledUploads, plural } from '../texts';
-import {
-  fonts,
-  makeStyles,
-  radius,
-  setThemePreference,
-  space,
-  TOUCH,
-  useTheme,
-  useThemePreference,
-  type ThemePreference,
-} from '../theme';
-import ActionSheet, { type SheetAction } from '../ui/ActionSheet';
-import FileRow, { describeFile, fileState, FileTile } from '../ui/FileRow';
-import FolderHeader, { folderTitle, HeaderIconButton, parentPath } from '../ui/FolderHeader';
+import { cancelledUploads } from '../texts';
+import { fonts, makeStyles, radius, space, TOUCH, useTheme } from '../theme';
+import type { TransferQueue } from '../transferQueue';
+import FileRow from '../ui/FileRow';
+import FolderHeader, { HeaderIconButton, parentPath } from '../ui/FolderHeader';
 import QuestionSheet from '../ui/QuestionSheet';
 import {
   DownloadBar,
@@ -52,11 +34,11 @@ import {
   ErrorNotice,
   Tag,
   TransferBar,
-  UploadBar,
   WarningNotice,
 } from '../ui/States';
-import StorageSummary from '../ui/StorageSummary';
 import { useSheets } from '../ui/useSheets';
+import { useUploads, type UploadEntry } from '../uploads';
+import { meter } from '../usage';
 import FolderPickerModal from './FolderPickerModal';
 
 type Props = {
@@ -64,7 +46,7 @@ type Props = {
   onLogout: () => void;
   isDemo?: boolean;
   // Compte connecté, affiché en tête du menu.
-  account?: { name: string; detail?: string };
+  account?: Account;
   // App verrouillée : l'écran de verrouillage recouvre l'explorateur, mais
   // pas les fenêtres modales, qu'il faut donc fermer.
   locked?: boolean;
@@ -76,58 +58,16 @@ type Props = {
   uploadAccount: string;
 };
 
-const APPEARANCE_LABELS: Record<ThemePreference, string> = {
-  light: 'Clair',
-  dark: 'Sombre',
-  system: 'Système',
-};
-
-const APPEARANCE_OPTIONS: { value: ThemePreference; icon: SheetAction['icon']; hint?: string }[] = [
-  { value: 'light', icon: 'sunny-outline' },
-  { value: 'dark', icon: 'moon-outline' },
-  { value: 'system', icon: 'phone-portrait-outline', hint: 'Suit le réglage du téléphone.' },
-];
-
 // Durée d'affichage d'une confirmation (« Envoyé », « Rappel demandé »...).
 const DONE_NOTICE_MS = 4000;
 
-type PickedFile = { name: string; uri: string; size: number };
+// Attente avant de supprimer du serveur le fichier incomplet d'un envoi
+// annulé, le temps que l'envoi s'arrête.
+const CANCEL_CLEANUP_MS = 1000;
 
-// « 50 % · 512 o sur 1,0 Ko »
-function describeProgress(done: number, total: number): string {
-  return `${Math.floor((done / total) * 100)} % · ${formatBytes(done)} sur ${formatBytes(total)}`;
-}
-
-// État d'un envoi, en une ligne (liste des envois).
-function describeUpload(entry: UploadEntry, progress?: UploadProgress): string {
-  const destination = `vers ${folderTitle(entry.folder)}`;
-  if (entry.state === 'running') {
-    if (!progress || progress.total <= 0) return `Envoi en cours, ${destination}`;
-    return `${describeProgress(progress.sent, progress.total)}, ${destination}`;
-  }
-  if (entry.state === 'queued') return `En attente, ${destination}`;
-  if (entry.failure === 'conflict')
-    return `Un fichier du même nom existe déjà dans ${folderTitle(entry.folder)}.`;
-  if (entry.failure === 'network') return "Connexion perdue. Nouvel essai au retour dans l'app.";
-  if (entry.failure === 'unavailable')
-    return "Le serveur ne répond pas. Nouvel essai au retour dans l'app.";
-  return `Échec : ${entry.error ?? 'erreur inconnue'}`;
-}
-
-// Avancement d'un téléchargement, en une ligne.
-function describeDownload(download: DownloadSnapshot): string | undefined {
-  const { received, total } = download;
-  if (received === 0) return undefined;
-  if (total === null || downloadFraction(download) === null) return formatBytes(received);
-  return describeProgress(received, total);
-}
-
-const UPLOAD_ICONS: Record<UploadEntry['state'], SheetAction['icon']> = {
-  running: 'cloud-upload-outline',
-  queued: 'time-outline',
-  failed: 'alert-circle-outline',
-};
-
+// Explorateur de fichiers. Les données (dossier, espace, transferts) viennent
+// des hooks, le contenu des feuilles est dans src/browser ; ici, les actions
+// et la disposition de l'écran.
 export default function BrowserScreen({
   client,
   onLogout,
@@ -141,161 +81,44 @@ export default function BrowserScreen({
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const styles = useStyles();
-  const [path, setPath] = useState('');
-  const [items, setItems] = useState<ResourceItem[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+
+  const folder = useFolder(client);
+  const { path, items, loading, error, load, navigate, folderChanged } = folder;
+  const { usage, readUsage, refreshUsage } = useUsage(client);
+  const { downloads, download } = useDownloads(client, hidden);
+  const { entries: uploads, progress } = useUploads(queue, uploadAccount);
+  // Feuilles d'actions et questions, une seule à la fois. Elles restent
+  // montées et l'on bascule `visible` (voir ActionSheet).
+  const { sheets, question, sheetProps } = useSheets(locked);
+  const { pickFiles, checkingRoom } = useFilePicker({
+    queue,
+    uploadAccount,
+    sheets,
+    path,
+    items,
+    usage,
+    readUsage,
+  });
+
+  // Fichier du menu ouvert, et fichier à déplacer.
+  const [sheetItem, setSheetItem] = useState<ResourceItem | null>(null);
+  const [movingItem, setMovingItem] = useState<ResourceItem | null>(null);
   // Fichier visé par une action en cours (indicateur sur sa ligne). Par
   // chemin et non par nom : un homonyme dans un autre dossier n'est pas
   // concerné.
   const [busyPath, setBusyPath] = useState<string | null>(null);
-  const [movingItem, setMovingItem] = useState<ResourceItem | null>(null);
   // Action longue en cours (bandeau du bas) et confirmation qui suit.
   const [activity, setActivity] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  // Espace en cours de vérification avant un envoi : à part, pour ne pas
-  // effacer le bandeau d'une autre action.
-  const [checkingRoom, setCheckingRoom] = useState(false);
-
-  // Feuilles d'actions et questions, une seule à la fois. Elles restent
-  // montées et l'on bascule `visible` (voir ActionSheet). Le fichier ciblé
-  // est gardé à part pour que le contenu ne disparaisse pas pendant
-  // l'animation de fermeture.
-  const { sheets, question, sheetProps } = useSheets(locked);
-  const [sheetItem, setSheetItem] = useState<ResourceItem | null>(null);
-  // Espace sur le serveur (cache, archive), affiché dans le menu.
-  const [usage, setUsage] = useState<UsageState>({ status: 'loading' });
-  const usageSeq = useRef(0);
-  const themePreference = useThemePreference();
-
-  // Envois : liste (feuille) et envoi choisi dans la liste.
-  const { entries: uploads, progress } = useUploads(queue, uploadAccount);
-  const [uploadItem, setUploadItem] = useState<UploadEntry | null>(null);
   // Hauteur du bas de l'écran (bouton, bandeaux) : la liste s'arrête
   // au-dessus.
   const [bottomHeight, setBottomHeight] = useState(TOUCH + 12);
 
-  // Faux dès que l'écran n'est plus là (déconnexion, session perdue) : une
-  // action encore en cours n'y affiche alors plus rien.
-  const mounted = useRef(true);
   useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-
-  // Dossier affiché et numéro du dernier chargement lancé : une réponse
-  // qui arrive pour un autre dossier (navigation rapide) ou après un
-  // chargement plus récent est ignorée. La liste n'affiche donc jamais le
-  // contenu d'un autre dossier que le dossier en cours.
-  const pathRef = useRef(path);
-  const loadSeq = useRef(0);
-  // Contenu des derniers dossiers ouverts : affiché aussitôt quand on y
-  // revient, puis relu sur le serveur (le rafraîchissement se voit en
-  // haut de la liste). Lié au client : un nouveau client (nouvelle
-  // connexion, autre compte) repart d'un cache vide.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const folderCache = useMemo(() => new FolderCache<ResourceItem>(), [client]);
-  const { downloads, download } = useDownloads(client, hidden);
-
-  const load = useCallback(async () => {
-    const target = path;
-    // Rechargement demandé par une action lancée dans un dossier qu'on a
-    // quitté depuis : sans objet, et il ne doit pas annuler le
-    // chargement du dossier en cours.
-    if (target !== pathRef.current) return;
-    const seq = ++loadSeq.current;
-    const isCurrent = () => seq === loadSeq.current && pathRef.current === target;
-    setLoading(true);
-    setError(null);
-    try {
-      const list = await client.listResources(target);
-      if (!isCurrent()) return;
-      // Dossiers d'abord, puis tri alphabétique.
-      list.sort((a, b) => {
-        if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-        return a.name.localeCompare(b.name);
-      });
-      folderCache.set(target, list);
-      setItems(list);
-    } catch (e) {
-      if (!isCurrent() || isSessionExpiredError(e)) return;
-      setError(userMessage(e));
-    } finally {
-      if (isCurrent()) setLoading(false);
-    }
-  }, [client, path, folderCache]);
-
-  // Changement de dossier : la liste prend tout de suite le contenu déjà
-  // connu de ce dossier (cache), ou se vide, plutôt que de laisser
-  // l'ancien contenu sous le nouveau titre pendant le chargement. Le
-  // chargement est signalé dès maintenant : sinon, une liste vide
-  // afficherait « Ce dossier est vide » le temps que load démarre.
-  const navigate = useCallback(
-    (next: string) => {
-      if (next === pathRef.current) return;
-      pathRef.current = next;
-      setItems(folderCache.get(next) ?? []);
-      setError(null);
-      setLoading(true);
-      setPath(next);
-    },
-    [folderCache]
-  );
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  // Dernière version de load, pour les rappels de la file d'envois.
-  const loadRef = useRef(load);
-  useEffect(() => {
-    loadRef.current = load;
-  }, [load]);
-
-  // Contenu d'un dossier modifié (action, envoi terminé) : relu s'il est
-  // affiché, sinon oublié du cache, pour être relu à la prochaine visite
-  // au lieu de montrer un contenu périmé.
-  const folderChanged = useCallback(
-    async (folder: string) => {
-      if (folder === pathRef.current) await loadRef.current();
-      else folderCache.delete(folder);
-    },
-    [folderCache]
-  );
-
-  // Espace sur le serveur : relu à l'arrivée, à chaque ouverture du menu
-  // et après ce qui le change (envoi, suppression, synchronisation). Les
-  // valeurs déjà affichées restent pendant la relecture ; seule la
-  // dernière réponse compte.
-  const readUsage = useCallback(
-    async (seq = ++usageSeq.current) => {
-      const value = await client.getUsage();
-      if (seq === usageSeq.current) setUsage({ status: 'ready', usage: value });
-      return value;
-    },
-    [client]
-  );
-  const refreshUsage = useCallback(async () => {
-    const seq = ++usageSeq.current;
-    try {
-      await readUsage(seq);
-    } catch (e) {
-      if (seq !== usageSeq.current || isSessionExpiredError(e)) return;
-      setUsage({ status: 'error', message: userMessage(e) });
-    }
-  }, [readUsage]);
-  const refreshUsageRef = useRef(refreshUsage);
-  useEffect(() => {
-    refreshUsageRef.current = refreshUsage;
-    refreshUsage();
-  }, [refreshUsage]);
-
-  function openMenu() {
-    sheets.open('menu');
-    refreshUsage();
-  }
+    if (!done) return;
+    const timer = setTimeout(() => setDone(null), DONE_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [done]);
 
   // Envoi terminé : confirmation, et le fichier apparaît s'il a été
   // envoyé dans le dossier affiché.
@@ -305,38 +128,12 @@ export default function BrowserScreen({
         if (entry.account !== uploadAccount) return;
         setDone(`« ${entry.name} » a été envoyé.`);
         folderChanged(entry.folder);
-        refreshUsageRef.current();
+        refreshUsage();
       }),
-    [queue, uploadAccount, folderChanged]
+    [queue, uploadAccount, folderChanged, refreshUsage]
   );
 
-  // L'envoi affiché dans sa feuille suit la file (avancement, état) ; la
-  // feuille se ferme s'il n'y est plus (terminé).
-  const uploadItemLive = uploadItem ? uploads.find((e) => e.id === uploadItem.id) : undefined;
-  useEffect(() => {
-    if (uploadItem && !uploadItemLive) sheets.close('upload');
-  }, [sheets, uploadItem, uploadItemLive]);
-  useEffect(() => {
-    if (uploads.length === 0) sheets.close('uploads');
-  }, [sheets, uploads.length]);
-
-  // Bouton retour Android : remonte d'un dossier ; à la racine, le
-  // comportement par défaut (quitter l'app) s'applique. Les feuilles
-  // d'actions et le sélecteur de dossier gèrent eux-mêmes le retour.
-  useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (pathRef.current === '') return false;
-      navigate(parentPath(pathRef.current));
-      return true;
-    });
-    return () => sub.remove();
-  }, [navigate]);
-
-  useEffect(() => {
-    if (!done) return;
-    const timer = setTimeout(() => setDone(null), DONE_NOTICE_MS);
-    return () => clearTimeout(timer);
-  }, [done]);
+  // --- Messages ---
 
   // Simple message, à fermer.
   function tell(title: string, message: string) {
@@ -350,38 +147,7 @@ export default function BrowserScreen({
     if (!isSessionExpiredError(e)) tell('Erreur', userMessage(e));
   }
 
-  // Fin d'une action longue (bandeau du bas) : confirmation ou erreur.
-  function finish(message: string) {
-    setActivity(null);
-    setDone(message);
-  }
-
-  function fail(e: unknown) {
-    setActivity(null);
-    showError(e);
-  }
-
-  // Action sur un fichier du dossier affiché : indicateur sur sa ligne
-  // pendant la demande, puis confirmation et dossier relu, ou alerte
-  // d'erreur. Le dossier est rafraîchi même si l'on en est sorti
-  // entre-temps (voir folderChanged).
-  async function runFileAction(
-    item: ResourceItem,
-    action: () => Promise<unknown>,
-    doneMessage: string
-  ) {
-    const folder = pathRef.current;
-    setBusyPath(item.path);
-    try {
-      await action();
-      setDone(doneMessage);
-      await folderChanged(folder);
-    } catch (e) {
-      showError(e);
-    } finally {
-      setBusyPath(null);
-    }
-  }
+  // --- Fichiers ---
 
   function openItem(item: ResourceItem) {
     if (item.isDir) {
@@ -392,40 +158,26 @@ export default function BrowserScreen({
     sheets.open('file');
   }
 
-  function fileActions(item: ResourceItem | null): SheetAction[] {
-    if (!item) return [];
-    const state = fileState(item);
-    const actions: SheetAction[] = [];
-    if (state === 'online') {
-      actions.push({
-        label: 'Télécharger et partager',
-        icon: 'share-outline',
-        onPress: () => downloadItem(item),
-      });
-    } else if (state === 'archived') {
-      actions.push({
-        label: "Rappeler depuis l'archive",
-        icon: 'arrow-undo-outline',
-        hint: 'Il sera de nouveau téléchargeable après la prochaine synchronisation.',
-        onPress: () => requestUnarchive(item),
-      });
+  // Action sur un fichier du dossier affiché : indicateur sur sa ligne
+  // pendant la demande, puis confirmation et dossier relu, ou message
+  // d'erreur. Le dossier est rafraîchi même si l'on en est sorti
+  // entre-temps (voir folderChanged).
+  async function runFileAction(
+    item: ResourceItem,
+    action: () => Promise<unknown>,
+    doneMessage: string
+  ) {
+    const changed = folder.currentPath();
+    setBusyPath(item.path);
+    try {
+      await action();
+      setDone(doneMessage);
+      await folderChanged(changed);
+    } catch (e) {
+      showError(e);
+    } finally {
+      setBusyPath(null);
     }
-    actions.push({
-      label: 'Déplacer vers un autre dossier',
-      icon: 'folder-open-outline',
-      hint: "Expérimental : le fichier d'origine peut rester en place.",
-      onPress: () => {
-        setMovingItem(item);
-        sheets.open('move');
-      },
-    });
-    actions.push({
-      label: 'Supprimer',
-      icon: 'trash-outline',
-      destructive: true,
-      onPress: () => confirmDelete(item),
-    });
-    return actions;
   }
 
   async function downloadItem(item: ResourceItem) {
@@ -447,17 +199,14 @@ export default function BrowserScreen({
     }
   }
 
-  async function confirmDelete(item: ResourceItem) {
+  async function deleteItem(item: ResourceItem) {
     const accepted = await sheets.ask({
       title: 'Supprimer le fichier ?',
       message: `« ${item.name} » sera supprimé définitivement du serveur.`,
       accept: { label: 'Supprimer', icon: 'trash-outline', destructive: true },
     });
-    if (accepted) deleteItem(item);
-  }
-
-  function deleteItem(item: ResourceItem) {
-    return runFileAction(
+    if (!accepted) return;
+    await runFileAction(
       item,
       async () => {
         await client.deleteFile(item.path);
@@ -475,28 +224,47 @@ export default function BrowserScreen({
     );
   }
 
-  function confirmMove(destinationFolder: string) {
-    if (!movingItem) return;
-    const item = movingItem;
+  function chooseDestination(item: ResourceItem) {
+    setMovingItem(item);
+    sheets.open('move');
+  }
+
+  function moveItem(item: ResourceItem, destinationFolder: string) {
     sheets.close('move');
     return runFileAction(
       item,
       async () => {
         await client.moveFile(item.path, destinationFolder);
-        folderCache.delete(destinationFolder);
+        folder.forget(destinationFolder);
       },
       `« ${item.name} » a été déplacé.`
     );
   }
 
-  // L'état des fichiers (archivé, rappel) et l'espace changent partout.
-  async function reloadEverything() {
-    folderCache.clear();
-    refreshUsage();
-    await loadRef.current();
+  // Fichier incomplet d'un envoi annulé : supprimé du serveur, au mieux.
+  function deleteRemote(entry: UploadEntry) {
+    setTimeout(() => {
+      client
+        .deleteFile(entry.remotePath)
+        .then(() => folderChanged(entry.folder))
+        .catch(() => {});
+    }, CANCEL_CLEANUP_MS);
   }
 
-  const syncWatcher = useSyncWatcher(client, (status) => {
+  // --- Menu ---
+
+  function openMenu() {
+    sheets.open('menu');
+    refreshUsage();
+  }
+
+  // L'état des fichiers (archivé, rappel) et l'espace changent partout.
+  async function reloadEverything() {
+    refreshUsage();
+    await folder.allFoldersChanged();
+  }
+
+  const watchSync = useSyncWatcher(client, (status) => {
     if (status === 0) {
       setDone('Synchronisation terminée.');
     } else {
@@ -508,172 +276,18 @@ export default function BrowserScreen({
     reloadEverything();
   });
 
-  async function handleSync() {
+  async function synchronize() {
     setActivity('Demande de synchronisation…');
     try {
-      const jobId = await client.synchronize();
-      if (!mounted.current) return;
-      syncWatcher.start(() => client.syncStatus(jobId));
-      finish('Synchronisation lancée. Elle peut prendre plusieurs minutes.');
-      await reloadEverything();
+      if (!watchSync(await client.synchronize())) return;
+      setDone('Synchronisation lancée. Elle peut prendre plusieurs minutes.');
     } catch (e) {
-      fail(e);
-    }
-  }
-
-  // Fichiers choisis ajoutés à la file d'envois : ils partent l'un après
-  // l'autre, même si l'on change de dossier, et reprennent après une
-  // coupure ou au prochain lancement de l'app.
-  function enqueueFiles(files: PickedFile[], folder: string, override: boolean) {
-    const errors: string[] = [];
-    for (const file of files) {
-      try {
-        queue.enqueue({
-          name: file.name,
-          folder,
-          remotePath: joinPath(folder, file.name),
-          pickedUri: file.uri,
-          override,
-          size: file.size,
-        });
-      } catch (e) {
-        discardPickedFile(file.uri);
-        errors.push(
-          `${file.name} : ${userMessage(e, 'copie impossible sur le téléphone (espace plein ?)')}`
-        );
-      }
-    }
-    if (errors.length > 0) tell("Impossible d'ajouter à la file d'envoi", errors.join('\n'));
-  }
-
-  function discardFiles(files: PickedFile[]) {
-    files.forEach((file) => discardPickedFile(file.uri));
-  }
-
-  async function handleUpload() {
-    const picked = await DocumentPicker.getDocumentAsync({
-      copyToCacheDirectory: true,
-      multiple: true,
-    });
-    if (picked.canceled || !picked.assets?.length) return;
-    const files: PickedFile[] = picked.assets.map((a) => ({
-      name: a.name,
-      uri: a.uri,
-      size: localFileSize(a.uri) ?? a.size ?? 0,
-    }));
-    const folder = path;
-    if (!(await confirmCacheRoom(files))) {
-      discardFiles(files);
+      showError(e);
       return;
-    }
-    // Android 13+ : autorisation de la notification de transfert, demandée
-    // une seule fois.
-    await requestTransferNotificationPermission();
-
-    // Fichiers du même nom déjà dans le dossier : on demande avant de les
-    // remplacer. Les autres partent tout de suite.
-    const existing = new Set(items.filter((i) => !i.isDir).map((i) => i.name));
-    const conflicts = files.filter((f) => existing.has(f.name));
-    enqueueFiles(
-      files.filter((f) => !existing.has(f.name)),
-      folder,
-      false
-    );
-    if (conflicts.length === 0) return;
-    const single = conflicts.length === 1;
-    const replace = await sheets.ask({
-      title: single ? 'Ce fichier existe déjà' : `${conflicts.length} fichiers existent déjà`,
-      message: single
-        ? `Un fichier « ${conflicts[0].name} » est déjà dans ce dossier. Le remplacer par celui de ton téléphone ? L'ancien peut être effacé dès le début de l'envoi, même si celui-ci n'aboutit pas.`
-        : `${conflicts.map((f) => `« ${f.name} »`).join(', ')} sont déjà dans ce dossier. Les remplacer par ceux de ton téléphone ? Les anciens peuvent être effacés dès le début de l'envoi, même si celui-ci n'aboutit pas.`,
-      accept: { label: 'Remplacer', icon: 'swap-horizontal-outline', destructive: true },
-      cancelLabel: single ? 'Annuler' : 'Ne pas les envoyer',
-    });
-    if (replace) enqueueFiles(conflicts, folder, true);
-    else discardFiles(conflicts);
-  }
-
-  // Place dans le cache du serveur, vérifiée comme le fait le client
-  // Python de référence (10 % gardés en réserve), envois déjà en file
-  // compris. S'il n'y en a pas assez, on prévient et l'utilisateur choisit ;
-  // si l'espace est inconnu (réponse trop longue à venir), rien n'est bloqué.
-  async function confirmCacheRoom(files: PickedFile[]): Promise<boolean> {
-    let current: Usage | null = usage.status === 'ready' ? usage.usage : null;
-    setCheckingRoom(true);
-    try {
-      current = await within(readUsage(), USAGE_CHECK_MS);
-    } catch {
-      // Espace illisible : on garde la dernière valeur connue.
     } finally {
-      setCheckingRoom(false);
+      setActivity(null);
     }
-    const total = files.reduce((sum, f) => sum + f.size, 0);
-    // La file a pu avancer pendant l'attente : on lit son état du moment.
-    const snapshot = queue.getSnapshot();
-    const waiting = pendingBytes(
-      snapshot.entries.filter((e) => e.account === uploadAccount),
-      snapshot.progress
-    );
-    if (fitsInCache(current, waiting + total) !== false) return true;
-    const room = uploadRoom(current) ?? 0;
-    const what =
-      files.length > 1 ? `Les ${files.length} fichiers choisis font` : 'Le fichier choisi fait';
-    const waitingText =
-      waiting > 0 ? `, en plus des ${formatBytes(waiting)} qui attendent déjà de partir` : '';
-    const roomText =
-      room > 0 ? `n'a plus que ${formatBytes(room)} de libre` : "n'a plus de place libre";
-    return sheets.ask({
-      title: 'Pas assez de place dans le cache',
-      message: `${what} ${formatBytes(total)}${waitingText}, mais le cache du serveur ${roomText} pour les envois (10 % sont gardés en réserve). L'envoi risque d'être refusé.`,
-      accept: { label: 'Envoyer quand même', icon: 'cloud-upload-outline' },
-    });
-  }
-
-  function openUpload(entry: UploadEntry) {
-    setUploadItem(entry);
-    sheets.open('upload');
-  }
-
-  // Annule un envoi. S'il avait commencé, le fichier incomplet est
-  // supprimé du serveur (au mieux), une fois l'envoi arrêté ; sauf pour un
-  // remplacement, où la suppression effacerait aussi le fichier d'origine
-  // (voir shouldDeleteRemoteAfterCancel).
-  function cancelUpload(entry: UploadEntry) {
-    const removed = queue.remove(entry.id);
-    if (!removed || !shouldDeleteRemoteAfterCancel(removed)) return;
-    setTimeout(() => {
-      client
-        .deleteFile(removed.remotePath)
-        .then(() => folderChanged(removed.folder))
-        .catch(() => {});
-    }, 1000);
-  }
-
-  function uploadActions(entry: UploadEntry | undefined): SheetAction[] {
-    if (!entry) return [];
-    const actions: SheetAction[] = [];
-    if (entry.state === 'failed' && entry.failure === 'conflict') {
-      actions.push({
-        label: 'Remplacer le fichier existant',
-        icon: 'swap-horizontal-outline',
-        hint: "L'ancien fichier peut être effacé dès le début de l'envoi.",
-        onPress: () => queue.retry(entry.id, { override: true }),
-      });
-    } else if (entry.state === 'failed') {
-      actions.push({ label: 'Réessayer', icon: 'refresh', onPress: () => queue.retry(entry.id) });
-    }
-    actions.push({
-      label: "Annuler l'envoi",
-      icon: 'close-circle-outline',
-      destructive: true,
-      hint: shouldDeleteRemoteAfterCancel(entry)
-        ? 'Le fichier incomplet sera supprimé du serveur.'
-        : entry.created
-          ? "Rien n'est supprimé du serveur. Si l'ancien fichier a déjà été remplacé en partie, renvoie-le."
-          : undefined,
-      onPress: () => cancelUpload(entry),
-    });
-    return actions;
+    await reloadEverything();
   }
 
   async function confirmLogout() {
@@ -681,99 +295,21 @@ export default function BrowserScreen({
       const accepted = await sheets.ask({
         title: 'Des envois ne sont pas terminés',
         message: cancelledUploads(uploads.length),
-        accept: {
-          label: isDemo ? 'Quitter la démo' : 'Se déconnecter',
-          icon: 'log-out-outline',
-          destructive: true,
-        },
+        accept: { label: logoutLabel(isDemo), icon: 'log-out-outline', destructive: true },
       });
       if (!accepted) return;
     }
     onLogout();
   }
 
+  // --- Écran ---
+
   const ongoing = activity ?? (checkingRoom ? "Vérification de l'espace…" : null);
   const notice = ongoing ?? done;
-
-  // Bandeau des envois : celui en cours, sinon ceux en attente ou en échec.
-  const runningUpload = uploads.find((e) => e.state === 'running');
-  const waitingCount = uploads.filter((e) => e.state === 'queued').length;
-  const failedUploads = uploads.filter((e) => e.state === 'failed');
-  let uploadBar: React.ReactNode = null;
-  if (uploads.length > 0) {
-    const others = [
-      waitingCount > 0 && `${waitingCount} en attente`,
-      failedUploads.length > 0 && `${failedUploads.length} en échec`,
-    ].filter(Boolean);
-    if (runningUpload) {
-      const p = progress[runningUpload.id];
-      const fraction = p && p.total > 0 ? p.sent / p.total : null;
-      uploadBar = (
-        <UploadBar
-          state="running"
-          title={`Envoi de « ${runningUpload.name} »`}
-          detail={[fraction !== null && `${Math.floor(fraction * 100)} %`, ...others]
-            .filter(Boolean)
-            .join(' · ')}
-          progress={fraction}
-          onPress={() => sheets.open('uploads')}
-        />
-      );
-    } else if (failedUploads.length > 0) {
-      uploadBar = (
-        <UploadBar
-          state="failed"
-          title={
-            failedUploads.length === 1
-              ? "Un envoi n'a pas abouti"
-              : `${failedUploads.length} envois n'ont pas abouti`
-          }
-          detail={
-            failedUploads.length === 1
-              ? `« ${failedUploads[0].name} »`
-              : 'Touche pour voir la liste.'
-          }
-          progress={null}
-          onPress={() => sheets.open('uploads')}
-        />
-      );
-    } else {
-      uploadBar = (
-        <UploadBar
-          state="waiting"
-          title={`${plural(waitingCount, 'envoi', 'envois')} en attente`}
-          progress={null}
-          onPress={() => sheets.open('uploads')}
-        />
-      );
-    }
-  }
 
   // Cache du serveur plein : prévenu dans l'explorateur, car les envois
   // risquent d'être refusés. Le détail est dans le menu.
   const cacheMeter = usage.status === 'ready' ? meter(usage.usage.used, usage.usage.total) : null;
-  const cacheFull = cacheMeter?.level === 'full';
-
-  const menuActions: SheetAction[] = [
-    {
-      label: 'Synchroniser maintenant',
-      icon: 'sync-outline',
-      hint: 'Archive les fichiers envoyés et récupère ceux dont le rappel est demandé.',
-      onPress: handleSync,
-    },
-    {
-      label: 'Apparence',
-      icon: 'contrast-outline',
-      hint: APPEARANCE_LABELS[themePreference],
-      onPress: () => sheets.open('appearance'),
-    },
-    {
-      label: isDemo ? 'Quitter la démo' : 'Se déconnecter',
-      icon: 'log-out-outline',
-      hint: isDemo ? undefined : 'Tes identifiants seront effacés de cet appareil.',
-      onPress: confirmLogout,
-    },
-  ];
 
   return (
     <View style={styles.flex}>
@@ -791,7 +327,7 @@ export default function BrowserScreen({
         {isDemo && <Tag text="Démo : fichiers fictifs, aucun serveur contacté" />}
       </FolderHeader>
 
-      {cacheFull && cacheMeter && (
+      {cacheMeter?.level === 'full' && (
         <WarningNotice
           message={`Cache du serveur plein à ${cacheMeter.percent} % : les prochains envois risquent d'être refusés.`}
           onPress={openMenu}
@@ -846,7 +382,7 @@ export default function BrowserScreen({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Envoyer des fichiers dans ce dossier"
-          onPress={handleUpload}
+          onPress={pickFiles}
           style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
         >
           <Ionicons name="cloud-upload-outline" size={22} color={colors.onPetrol} />
@@ -861,69 +397,35 @@ export default function BrowserScreen({
             onCancel={() => downloads.cancel()}
           />
         )}
-        {uploadBar}
+        <UploadsBar uploads={uploads} progress={progress} onPress={() => sheets.open('uploads')} />
       </View>
 
-      <ActionSheet
-        {...sheetProps('file')}
-        title={sheetItem?.name}
-        subtitle={sheetItem ? describeFile(sheetItem) : undefined}
-        leading={sheetItem ? <FileTile item={sheetItem} size={44} /> : undefined}
-        actions={fileActions(sheetItem)}
+      <FileSheet
+        sheetProps={sheetProps}
+        item={sheetItem}
+        onDownload={downloadItem}
+        onUnarchive={requestUnarchive}
+        onMove={chooseDestination}
+        onDelete={deleteItem}
       />
 
-      <ActionSheet
-        {...sheetProps('menu')}
-        title={account?.name}
-        subtitle={account?.detail}
-        leading={account ? <AccountBadge /> : undefined}
-        actions={menuActions}
-      >
-        <StorageSummary state={usage} />
-      </ActionSheet>
-
-      <ActionSheet
-        {...sheetProps('appearance')}
-        title="Apparence"
-        actions={APPEARANCE_OPTIONS.map((option) => ({
-          label: APPEARANCE_LABELS[option.value],
-          icon: option.icon,
-          hint: option.hint,
-          selected: themePreference === option.value,
-          onPress: () => setThemePreference(option.value),
-        }))}
+      <MenuSheets
+        sheets={sheets}
+        sheetProps={sheetProps}
+        account={account}
+        usage={usage}
+        isDemo={isDemo}
+        onSync={synchronize}
+        onLogout={confirmLogout}
       />
 
-      <ActionSheet
-        {...sheetProps('uploads')}
-        title="Envois"
-        subtitle={[
-          runningUpload && '1 en cours',
-          waitingCount > 0 && `${waitingCount} en attente`,
-          failedUploads.length > 0 && `${failedUploads.length} en échec`,
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-        cancelLabel="Fermer"
-        actions={uploads.map((entry) => ({
-          key: entry.id,
-          label: entry.name,
-          icon: UPLOAD_ICONS[entry.state],
-          hint: describeUpload(entry, progress[entry.id]),
-          onPress: () => openUpload(entry),
-        }))}
-      />
-
-      <ActionSheet
-        {...sheetProps('upload')}
-        title={uploadItem?.name}
-        subtitle={
-          uploadItem
-            ? describeUpload(uploadItemLive ?? uploadItem, progress[uploadItem.id])
-            : undefined
-        }
-        cancelLabel="Fermer"
-        actions={uploadActions(uploadItemLive)}
+      <UploadSheets
+        sheets={sheets}
+        sheetProps={sheetProps}
+        queue={queue}
+        uploads={uploads}
+        progress={progress}
+        onDeleteRemote={deleteRemote}
       />
 
       {movingItem && (
@@ -937,7 +439,7 @@ export default function BrowserScreen({
             setMovingItem(null);
             sheets.closed('move');
           }}
-          onConfirm={confirmMove}
+          onConfirm={(destination) => moveItem(movingItem, destination)}
         />
       )}
 
@@ -953,16 +455,6 @@ export default function BrowserScreen({
 function Separator() {
   const styles = useStyles();
   return <View style={styles.separator} />;
-}
-
-function AccountBadge() {
-  const { colors } = useTheme();
-  const styles = useStyles();
-  return (
-    <View style={styles.accountBadge}>
-      <Ionicons name="person-outline" size={22} color={colors.petrol} />
-    </View>
-  );
 }
 
 const useStyles = makeStyles(({ colors }) => ({
@@ -998,12 +490,4 @@ const useStyles = makeStyles(({ colors }) => ({
   },
   fabPressed: { backgroundColor: colors.petrolPressed },
   fabLabel: { fontFamily: fonts.semibold, fontSize: 16, color: colors.onPetrol },
-  accountBadge: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: colors.petrolTint,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
 }));
