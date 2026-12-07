@@ -142,6 +142,7 @@ src/
 ├── transferNotification.ts  Notification de transfert Android (no-op sans le module natif)
 ├── mockClient.ts            Client de démonstration en mémoire (MockAgooClient)
 ├── storage.ts               Persistance SecureStore + option biométrique
+├── loginForm.ts             Règles du formulaire de connexion (lien, mot de passe enregistré)
 ├── preferences.ts           Préférences non sensibles (apparence, autorisation de notification déjà demandée)
 ├── lockPolicy.ts            Règles du verrouillage automatique (délais)
 ├── autoLock.ts              Hook useAutoLock : arrière-plan et inactivité
@@ -163,6 +164,7 @@ docs/logo/                   Logo : sources SVG des trois pistes et export des i
 test/
 ├── agoo.test.ts             Tests du client API (faux serveur, faux transferts)
 ├── transferQueue.test.ts    Tests de la file d'envois (faux client, faux stockage)
+├── loginForm.test.ts        Tests du formulaire de connexion
 └── lock.test.ts             Tests des règles de verrouillage
 ```
 
@@ -188,14 +190,20 @@ Le client est un portage TypeScript du client Python de référence [`saitis-net
 
 - délai de 60 s par requête d'API ; les transferts de fichiers (contenu envoyé, téléchargements) sont gérés nativement, sans délai global (seuls les délais d'inactivité du système s'appliquent) ;
 - sur HTTP 502, l'instance est réveillée via `/cgi-bin/start-fb.cgi`, l'app se reconnecte puis rejoue la requête (4 tentatives max) ;
-- sur HTTP 401, ou si la reconnexion échoue après le réveil, la session est considérée perdue : retour à l'écran de connexion, avec les identifiants enregistrés pré-remplis et un message explicatif ;
+- sur HTTP 401, ou si la reconnexion échoue après le réveil, la session est considérée perdue : retour à l'écran de connexion, avec un message explicatif ; le lien et l'identifiant sont pré-remplis, et le mot de passe enregistré est réutilisé sans être affiché (voir [Sécurité](#sécurité)) ;
 - la taille annoncée à l'envoi (`Upload-Length`) est la taille réelle du fichier local.
 
 ## Sécurité
 
-- Seules les URL **HTTPS** sont acceptées.
-- Les identifiants ne quittent jamais l'appareil, hormis vers le serveur agOO configuré.
-- Stockage via `expo-secure-store` (Keychain iOS / Keystore Android), optionnellement verrouillé par biométrie. Un échec d'enregistrement (empreinte annulée...) est affiché à l'écran.
+Audit du 2026-12-07 : [docs/audit-securite-2026-12-07.md](docs/audit-securite-2026-12-07.md) (corrections, points vérifiés, reste à faire).
+
+- Seules les URL **HTTPS** sont acceptées ; Android et iOS bloquent le trafic en clair dans les builds de production.
+- Les identifiants ne quittent jamais l'appareil, hormis vers le serveur agOO configuré. Les requêtes d'API ne suivent une redirection que vers ce même serveur : le mot de passe et le jeton ne partent jamais ailleurs (sauf limite des transferts natifs, voir l'audit).
+- Stockage via `expo-secure-store` (Keychain iOS / Keystore Android), optionnellement verrouillé par biométrie. Sur iOS, les identifiants restent sur l'appareil (ni sauvegarde, ni migration vers un autre appareil). Un échec d'enregistrement (empreinte annulée...) est affiché à l'écran.
+- Le mot de passe enregistré n'est jamais affiché : après une session expirée, le champ reste vide (« Mot de passe enregistré ») et, laissé vide, le mot de passe enregistré n'est utilisé que pour le même serveur, le même espace et le même identifiant (`src/loginForm.ts`).
+- Pas de sauvegarde Android des données de l'app (`allowBackup: false`) : ni fichiers en attente d'envoi, ni file d'envois.
+- Messages d'erreur sans URL ni texte d'erreur système (chemins, détails techniques) : seuls les messages rédigés pour l'utilisateur sont affichés ou enregistrés.
+- Verrouillage activé : la notification de transfert Android n'affiche pas le nom des fichiers.
 - Verrouillage automatique (arrière-plan, inactivité) et contenu masqué dans le sélecteur d'apps quand le verrouillage est activé (voir [Verrouillage](#verrouillage)).
 - Les noms de fichiers reçus du serveur sont assainis : un téléchargement ne peut pas écrire en dehors de son dossier dans le cache.
 - Fichiers locaux nettoyés : un fichier en attente d'envoi (dossier `agoo-uploads`) est supprimé dès qu'il est envoyé, que son envoi est annulé, ou à la déconnexion ; les téléchargements (dossier `agoo-downloads` du cache) sont effacés avant le téléchargement suivant, à la déconnexion et au démarrage.
@@ -207,12 +215,15 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 
 ### Sécurité (prioritaire)
 
-- [ ] Audit de sécurité complet du client et du stockage des identifiants.
-- [ ] Éviter de conserver le mot de passe en clair dans SecureStore (privilégier un jeton de rafraîchissement si le serveur le permet).
-- [ ] Épinglage de certificat (certificate pinning) pour se prémunir des attaques de type man-in-the-middle.
+- [x] Audit de sécurité du client et du stockage des identifiants ([2026-12-07](docs/audit-securite-2026-12-07.md)) : 8 problèmes corrigés.
+- [ ] Éviter de conserver le mot de passe dans SecureStore : demande un jeton de rafraîchissement côté serveur (File Browser n'en a pas), **décision du propriétaire du dépôt**.
+- [ ] Épinglage de certificat (certificate pinning) pour se prémunir des attaques de type man-in-the-middle : **décision du propriétaire du dépôt** (risque de blocage au renouvellement du certificat, voir l'audit).
+- [ ] Bloquer les captures d'écran quand le verrouillage est activé (`FLAG_SECURE`, seul masquage garanti dans le sélecteur d'apps Android) : **décision du propriétaire du dépôt**.
+- [ ] Exclure de la sauvegarde iCloud les fichiers en attente d'envoi (iOS, demande du code natif).
+- [ ] Transferts natifs (envois, téléchargements) : ne pas suivre une redirection vers un autre serveur (expo-file-system n'a pas d'option).
 - [x] Nettoyage des fichiers téléchargés dans le cache (au téléchargement suivant, à la déconnexion et au démarrage).
 - [x] Verrouillage automatique de l'app en arrière-plan / après inactivité.
-- [ ] Revue des messages d'erreur (ne pas exposer d'URL ni de détails internes).
+- [x] Revue des messages d'erreur (ne pas exposer d'URL ni de détails internes).
 
 ### Utilisabilité
 
@@ -238,7 +249,7 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 
 ### Publication
 
-- [x] Tests automatisés du client API, de la file d'envois et des règles de verrouillage (`npm test`).
+- [x] Tests automatisés du client API, de la file d'envois, des règles de verrouillage et du formulaire de connexion (`npm test`).
 - [ ] Tests automatisés du stockage et des écrans.
 - [x] Icônes de l'app : piste B « Le casier » ; les pistes A et C restent disponibles (voir [docs/logo](docs/logo/README.md)).
 - [x] Écran de démarrage, clair et sombre, avec le logo.
