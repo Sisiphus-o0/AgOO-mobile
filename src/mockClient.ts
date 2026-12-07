@@ -3,6 +3,10 @@
 import { File } from 'expo-file-system';
 import {
   AgooError,
+  isInFolder,
+  NAME_TAKEN_MESSAGE,
+  pathSegments,
+  SAME_FOLDER_MESSAGE,
   type AgooApi,
   type LocalFile,
   type ResourceItem,
@@ -89,10 +93,6 @@ function buildDemoTree(): MockNode[] {
 export class MockAgooClient implements AgooApi {
   private root: MockNode[] = buildDemoTree();
 
-  private segments(path: string): string[] {
-    return path.split('/').filter(Boolean);
-  }
-
   private findChildren(segments: string[]): MockNode[] | null {
     let level = this.root;
     for (const seg of segments) {
@@ -117,7 +117,7 @@ export class MockAgooClient implements AgooApi {
 
   async listResources(path: string = ''): Promise<ResourceItem[]> {
     await delay(300);
-    const segments = this.segments(path);
+    const segments = pathSegments(path);
     const children = this.findChildren(segments);
     if (!children) throw new AgooError(`Dossier introuvable : /${path}`, { status: 404 });
     return children.map((n) => this.toItem(n, segments.join('/')));
@@ -125,7 +125,7 @@ export class MockAgooClient implements AgooApi {
 
   async deleteFile(path: string): Promise<void> {
     await delay(300);
-    const segments = this.segments(path);
+    const segments = pathSegments(path);
     const name = segments.pop();
     const siblings = this.findChildren(segments);
     if (!siblings || !name) throw new AgooError(`Fichier introuvable : ${path}`, { status: 404 });
@@ -134,7 +134,7 @@ export class MockAgooClient implements AgooApi {
   }
 
   async requestUnarchive(path: string): Promise<void> {
-    const segments = this.segments(path);
+    const segments = pathSegments(path);
     const name = segments[segments.length - 1];
     const siblings = this.findChildren(segments.slice(0, -1));
     const node = siblings?.find((n) => n.name === name);
@@ -146,8 +146,9 @@ export class MockAgooClient implements AgooApi {
   }
 
   async moveFile(sourcePath: string, destinationFolder: string): Promise<void> {
+    if (isInFolder(sourcePath, destinationFolder)) throw new AgooError(SAME_FOLDER_MESSAGE);
     await delay(400);
-    const srcSegments = this.segments(sourcePath);
+    const srcSegments = pathSegments(sourcePath);
     const name = srcSegments.pop();
     const srcSiblings = this.findChildren(srcSegments);
     if (!srcSiblings || !name) {
@@ -160,7 +161,7 @@ export class MockAgooClient implements AgooApi {
       throw new AgooError("Déplacer un dossier n'est pas pris en charge en mode démo");
     }
 
-    const destSegments = this.segments(destinationFolder);
+    const destSegments = pathSegments(destinationFolder);
     const destSiblings = this.findChildren(destSegments);
     if (!destSiblings) {
       throw new AgooError(`Dossier de destination introuvable : ${destinationFolder}`, {
@@ -168,7 +169,7 @@ export class MockAgooClient implements AgooApi {
       });
     }
     if (destSiblings.some((n) => n.name === name)) {
-      throw new AgooError('Un fichier du même nom existe déjà dans le dossier de destination.');
+      throw new AgooError(NAME_TAKEN_MESSAGE);
     }
 
     srcSiblings.splice(idx, 1);
@@ -220,7 +221,7 @@ export class MockAgooClient implements AgooApi {
       // fichier illisible : taille inconnue, sans importance en démo
     }
     const override = opts.override === true || opts.resume === true;
-    const segments = this.segments(remotePath);
+    const segments = pathSegments(remotePath);
     const name = segments.pop();
     const siblings = this.findChildren(segments);
     if (!siblings || !name) {

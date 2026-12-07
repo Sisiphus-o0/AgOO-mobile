@@ -133,13 +133,25 @@ export type UploadOptions = {
   signal?: AbortSignal;
 };
 
+// Segments d'un chemin distant : les barres initiales, finales ou doubles
+// ne comptent pas (« /Docs//a.txt » et « Docs/a.txt » sont le même fichier).
+export function pathSegments(path: string): string[] {
+  return path.split('/').filter(Boolean);
+}
+
+// Le fichier est-il directement dans ce dossier ('' ou '/' = racine) ?
+export function isInFolder(filePath: string, folder: string): boolean {
+  const file = pathSegments(filePath);
+  return file.length > 0 && file.slice(0, -1).join('/') === pathSegments(folder).join('/');
+}
+
 // Chemin distant encodé segment par segment. « . » et « .. » sont
 // refusés : encodeURIComponent les laisse tels quels, et un analyseur
 // d'URL les interprète (même écrits %2E%2E), ce qui ferait sortir la
 // requête de l'espace de l'utilisateur. Aucun fichier ne peut porter ces
 // noms : seul un chemin forgé est concerné.
 function encodePath(path: string): string {
-  const segments = path.split('/').filter(Boolean);
+  const segments = pathSegments(path);
   if (segments.some((s) => s === '.' || s === '..')) {
     throw new AgooError(`Chemin invalide : ${path}`);
   }
@@ -247,6 +259,11 @@ const TOO_MANY_REDIRECTS_MESSAGE =
   'Le serveur renvoie la demande en boucle (trop de redirections).';
 const BAD_LOGIN_RESPONSE_MESSAGE = 'Réponse inattendue du serveur à la connexion.';
 const UNREADABLE_RESPONSE_MESSAGE = 'Réponse illisible du serveur (JSON invalide).';
+
+// Déplacements refusés (voir moveFile).
+export const SAME_FOLDER_MESSAGE = 'Le fichier est déjà dans ce dossier.';
+export const NAME_TAKEN_MESSAGE =
+  'Un élément du même nom existe déjà dans le dossier de destination.';
 
 // Message d'une réponse HTTP d'erreur. Le code reste affiché : il aide à
 // comprendre le problème sans rien révéler.
@@ -671,7 +688,13 @@ export class AgooClient implements AgooApi {
   }
 
   // Déplace un fichier vers un autre dossier — fonction EXPÉRIMENTALE,
-  // comportement volontairement inchangé.
+  // requête volontairement inchangée.
+  //
+  // DANGER : vers son propre dossier, cette requête serait exactement le
+  // schedule_migrate du client de référence, qui retire le fichier du cache
+  // pour ne garder que son archive. Pour un fichier pas encore archivé, la
+  // suite est inconnue : il pourrait être perdu. Une telle destination est
+  // donc refusée avant toute requête.
   //
   // Limite : il n'existe pas, dans le client de référence, d'appel
   // « déplacer ». On réutilise l'endpoint de schedule_migrate/unmigrate
@@ -680,20 +703,25 @@ export class AgooClient implements AgooApi {
   // destination différente, rien ne garantit ce que fait le serveur :
   //  - l'action demandée est une COPIE : le fichier d'origine peut rester
   //    en place (il faudra alors le supprimer à la main) ;
-  //  - rename=true : si un fichier du même nom existe déjà dans le dossier
-  //    de destination, le serveur peut créer une copie renommée au lieu
-  //    de le remplacer ;
+  //  - override=true et rename=true : si le nom est déjà pris dans le
+  //    dossier de destination, le serveur peut remplacer l'élément qui s'y
+  //    trouve ou créer une copie renommée. On vérifie donc d'abord qu'il est
+  //    libre (stat) ; dans le doute (réponse illisible, erreur), rien n'est
+  //    déplacé ;
   //  - seuls les fichiers sont proposés au déplacement (pas les dossiers).
   // À valider sur un vrai serveur avant d'en faire une fonction stable
   // (voir README, « Limites connues »).
   async moveFile(sourcePath: string, destinationFolder: string): Promise<void> {
     this.ensureAuth();
-    const segments = sourcePath.split('/').filter(Boolean);
-    const fileName = segments.pop();
+    const fileName = pathSegments(sourcePath).pop();
     if (!fileName) throw new AgooError(`Chemin source invalide : ${sourcePath}`);
-    const destinationPath = destinationFolder ? `${destinationFolder}/${fileName}` : fileName;
+    if (isInFolder(sourcePath, destinationFolder)) throw new AgooError(SAME_FOLDER_MESSAGE);
+    // Chemins encodés (donc vérifiés) avant la première requête.
+    const source = encodePath(sourcePath);
+    const destinationPath = `${destinationFolder}/${fileName}`;
     const qs = `action=copy&override=true&rename=true&destination=/${encodePath(destinationPath)}`;
-    await this.request('PATCH', `api/resources/${encodePath(sourcePath)}?${qs}`);
+    if (await this.stat(destinationPath)) throw new AgooError(NAME_TAKEN_MESSAGE);
+    await this.request('PATCH', `api/resources/${source}?${qs}`);
   }
 
   // Envoi TUS par morceaux, avec reprise.

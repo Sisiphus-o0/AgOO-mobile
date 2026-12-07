@@ -10,12 +10,15 @@ import {
   BAD_CREDENTIALS_MESSAGE,
   httpStatusFromDownloadError,
   isCancelledError,
+  isInFolder,
   isSessionExpiredError,
   isUploadConflictError,
+  NAME_TAKEN_MESSAGE,
   NETWORK_MESSAGE,
   REDIRECT_REFUSED_MESSAGE,
   RELOGIN_FAILED_MESSAGE,
   safeLocalFileName,
+  SAME_FOLDER_MESSAGE,
   SESSION_EXPIRED_MESSAGE,
   TIMEOUT_MESSAGE,
   UNEXPECTED_ERROR_MESSAGE,
@@ -769,8 +772,13 @@ describe('espace de stockage', () => {
 });
 
 describe('déplacement (point 11)', () => {
+  // `stat` répond à la vérification de la destination : libre (404) par défaut.
+  function moveSetup(stat: Handler = () => text('', 404)) {
+    return setup(withLogin((call, i) => (call.method === 'GET' ? stat(call, i) : text(''))));
+  }
+
   it('garde la requête actuelle (action=copy, rename=true)', async () => {
-    const { client, calls } = setup(withLogin(() => text('')));
+    const { client, calls } = moveSetup();
     await client.login();
     await client.moveFile('/Docs/a b.txt', 'Archives/2025');
     const call = calls.at(-1)!;
@@ -779,6 +787,118 @@ describe('déplacement (point 11)', () => {
       call.url,
       `${ROOT}/api/resources/Docs/a%20b.txt?action=copy&override=true&rename=true&destination=/Archives/2025/a%20b.txt`
     );
+  });
+
+  it('demande d’abord si la destination est libre, puis déplace : deux requêtes', async () => {
+    const { client, calls } = moveSetup();
+    await client.login();
+    await client.moveFile('/Docs/a b.txt', '/Archives//2025/');
+    assert.deepEqual(
+      calls.slice(1).map((c) => [c.method, c.url.replace(ROOT, '')]),
+      [
+        ['GET', '/api/resources/Archives/2025/a%20b.txt'],
+        [
+          'PATCH',
+          '/api/resources/Docs/a%20b.txt?action=copy&override=true&rename=true&destination=/Archives/2025/a%20b.txt',
+        ],
+      ]
+    );
+  });
+
+  it('depuis et vers la racine', async () => {
+    const { client, calls } = moveSetup();
+    await client.login();
+    await client.moveFile('/Docs/a.txt', '');
+    assert.ok(calls.at(-1)!.url.endsWith('&destination=/a.txt'));
+    await client.moveFile('a.txt', 'Docs');
+    assert.ok(calls.at(-1)!.url.endsWith('&destination=/Docs/a.txt'));
+  });
+
+  // Vers son propre dossier, la requête serait celle qui retire le fichier
+  // du cache pour ne garder que l'archive (schedule_migrate du client de
+  // référence) : rien ne doit partir.
+  const sameFolder: [source: string, destination: string][] = [
+    ['/Docs/a.txt', 'Docs'],
+    ['/Docs/a.txt', '/Docs'],
+    ['/Docs/a.txt', 'Docs/'],
+    ['/Docs/a.txt', '/Docs/'],
+    ['/Docs/a.txt', '//Docs//'],
+    ['Docs/a.txt', 'Docs'],
+    ['//Docs//a.txt', 'Docs'],
+    ['/Docs/2025/a.txt', 'Docs//2025'],
+    ['/a.txt', ''],
+    ['/a.txt', '/'],
+    ['/a.txt', '//'],
+    ['a.txt', ''],
+    ['//a.txt', '/'],
+  ];
+  for (const [source, destination] of sameFolder) {
+    it(`« ${source} » vers « ${destination} » : même dossier, aucune requête`, async () => {
+      const { client, calls } = moveSetup();
+      await client.login();
+      await assert.rejects(
+        client.moveFile(source, destination),
+        (e) => e instanceof AgooError && e.message === SAME_FOLDER_MESSAGE
+      );
+      assert.equal(calls.length, 1); // la connexion seule
+    });
+  }
+
+  it('chemin forgé (« . », « .. ») : refusé, aucune requête', async () => {
+    const { client, calls } = moveSetup();
+    await client.login();
+    for (const [source, destination] of [
+      ['/Docs/a.txt', 'Docs/.'],
+      ['/Docs/a.txt', 'Docs/../Docs'],
+      ['/Docs/./a.txt', 'Archives'],
+      ['/Docs/..', 'Archives'],
+      ['/', 'Archives'],
+    ]) {
+      await assert.rejects(client.moveFile(source, destination), AgooError);
+    }
+    assert.equal(calls.length, 1);
+  });
+
+  for (const isDir of [false, true]) {
+    it(`nom déjà pris par un ${isDir ? 'dossier' : 'fichier'} : refusé, rien n’est déplacé`, async () => {
+      const { client, calls } = moveSetup((call) => {
+        assert.equal(call.url, `${ROOT}/api/resources/Archives/a.txt`);
+        return json({ name: 'a.txt', isDir, size: 3 });
+      });
+      await client.login();
+      await assert.rejects(
+        client.moveFile('/Docs/a.txt', 'Archives'),
+        (e) => e instanceof AgooError && e.message === NAME_TAKEN_MESSAGE
+      );
+      assert.ok(calls.every((c) => c.method !== 'PATCH'));
+    });
+  }
+
+  it('destination impossible à vérifier : rien n’est déplacé', async () => {
+    for (const reply of [() => text('', 500), () => text('<html>'), () => text('', 403)]) {
+      const { client, calls } = moveSetup(reply);
+      await client.login();
+      await assert.rejects(client.moveFile('/Docs/a.txt', 'Archives'), AgooError);
+      assert.ok(calls.every((c) => c.method !== 'PATCH'));
+    }
+  });
+
+  it('isInFolder : le dossier qui contient directement le fichier, et lui seul', () => {
+    for (const [source, destination] of sameFolder) {
+      assert.equal(isInFolder(source, destination), true, `${source} dans ${destination}`);
+    }
+    for (const [file, folder] of [
+      ['/Docs/a.txt', ''],
+      ['/Docs/a.txt', 'Doc'],
+      ['/Docs/a.txt', 'docs'],
+      ['/Docs/2025/a.txt', 'Docs'],
+      ['/Docs/a.txt', 'Docs/2025'],
+      ['/a.txt', 'a.txt'],
+      ['/', ''],
+      ['', ''],
+    ]) {
+      assert.equal(isInFolder(file, folder), false, `${file} pas dans ${folder}`);
+    }
   });
 });
 

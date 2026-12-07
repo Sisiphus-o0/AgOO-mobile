@@ -9,7 +9,14 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { isSessionExpiredError, userMessage, type AgooApi, type ResourceItem } from '../agoo';
+import {
+  isInFolder,
+  isSessionExpiredError,
+  SAME_FOLDER_MESSAGE,
+  userMessage,
+  type AgooApi,
+  type ResourceItem,
+} from '../agoo';
 import { fonts, makeStyles, space, TOUCH, useTheme } from '../theme';
 import Button from '../ui/Button';
 import FileRow from '../ui/FileRow';
@@ -20,6 +27,7 @@ type Props = {
   visible: boolean;
   client: AgooApi;
   fileName: string; // fichier à déplacer
+  filePath: string; // et son chemin : on ne le déplace pas dans son propre dossier
   initialPath: string;
   onCancel: () => void;
   onConfirm: (destinationPath: string) => void;
@@ -56,6 +64,7 @@ function FolderPicker({
   visible,
   client,
   fileName,
+  filePath,
   initialPath,
   onCancel,
   onConfirm,
@@ -104,6 +113,8 @@ function FolderPicker({
     if (visible) load();
   }, [visible, load]);
 
+  const alreadyHere = isInFolder(filePath, path);
+
   const cancel = (
     <Pressable
       accessibilityRole="button"
@@ -138,7 +149,7 @@ function FolderPicker({
             <EmptyState
               icon="folder-outline"
               title="Aucun sous-dossier"
-              text="Tu peux déplacer le fichier ici."
+              text={alreadyHere ? undefined : 'Tu peux déplacer le fichier ici.'}
             />
           )
         }
@@ -148,11 +159,12 @@ function FolderPicker({
       />
 
       <View style={[styles.bar, { paddingBottom: insets.bottom + space.md }]}>
+        {alreadyHere && <Text style={[type.meta, styles.reason]}>{SAME_FOLDER_MESSAGE}</Text>}
         <Button
           label={`Déplacer dans « ${folderTitle(path)} »`}
           icon="checkmark"
           onPress={() => onConfirm(path)}
-          disabled={loading && folders.length === 0 && !error}
+          disabled={alreadyHere || (loading && folders.length === 0 && !error)}
         />
       </View>
     </View>
@@ -180,8 +192,10 @@ const useStyles = makeStyles(({ colors }) => ({
   bar: {
     paddingHorizontal: space.lg,
     paddingTop: space.md,
+    gap: space.sm,
     backgroundColor: colors.paper,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.line,
   },
+  reason: { textAlign: 'center' },
 }));

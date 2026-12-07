@@ -905,6 +905,7 @@ export default function BrowserScreen({
           visible
           client={client}
           fileName={movingItem.name}
+          filePath={movingItem.path}
           initialPath={path}
           onCancel={() => setMovingItem(null)}
           onConfirm={confirmMove}

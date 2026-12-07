@@ -1,6 +1,6 @@
 # Phase 1 — Fiabilité : rien ne se perd, rien ne s'arrête sans raison
 
-> **Statut** : 📝 écrite le 07/12/2026, à lancer
+> **Statut** : 🚧 lancée le 07/12/2026 à 18:25
 > **Lancer** : `/clear`, puis `/goal lis et applique docs/phases/phase-1-fiabilite.md ; le goal est fini quand chaque lot est ✅, ⚠️ ou « pas commencé » et que le bilan est poussé (un lot ⚠️ compte comme fini, rien n'attend de réponse de ma part)`
 >
 > **Chaque lot se termine par** : tests → factoriser → sous-agent `/simplify` → la barrière verte (plus bas) → relecture de
@@ -66,7 +66,7 @@ téléphone se font après, avec l'APK (« À tester par toi »).
 
 ## Lots
 
-- [ ] **Lot 1 — « Déplacer » ne peut plus abîmer un fichier** (audit, point 5, plus grave que prévu)
+- [x] ✅ **Lot 1 — « Déplacer » ne peut plus abîmer un fichier** (audit, point 5, plus grave que prévu)
   - Le problème : vers son propre dossier, `moveFile` envoie **exactement** la requête `schedule_migrate` du client de référence,
     celle qui **retire le fichier du cache** pour ne garder que l'archive. Pour un fichier pas encore archivé, la suite est
     inconnue. Or le sélecteur s'ouvre justement sur ce dossier, bouton actif.
@@ -187,7 +187,15 @@ Avec l'APK de la CI (onglet **Actions › APK Android**, artefact du dernier bui
 
 ## Journal du goal
 
-_Rempli pendant le goal : heures, choix faits seul, écarts au plan, blocages._
+Début : lundi 07/12/2026, 18:25. Aucun nouveau lot (sauf le 9) après 22:25.
+
+**Lot 1** (18:28 – 18:32) ✅
+- 18 des 20 nouveaux tests vus échouer avant le correctif (les deux autres couvrent ce qui marchait déjà).
+- Une destination occupée par un **dossier** du même nom est refusée comme un fichier ; une destination impossible à vérifier
+  (erreur, réponse illisible) aussi. Dans le doute, rien ne bouge.
+- Le test existant de la requête de déplacement répond maintenant 404 au `stat` qui la précède ; l'URL comparée est la même.
+- Le message de la démo pour un nom déjà pris devient celui du vrai client (« Un élément du même nom… »).
+- L'écran (bouton désactivé) et la démo sont testés au lot 2, qui apporte de quoi le faire.
 
 ## Bilan
 
