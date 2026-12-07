@@ -10,321 +10,60 @@
 // On reproduit ici le même mécanisme de réveil + nouvelle tentative que
 // le client Python (_do()).
 //
-// Ce module n'a AUCUN import à l'exécution : il doit pouvoir être chargé
-// tel quel par Node pour les tests (npm run test:client). Tout ce qui
-// touche aux fichiers locaux (taille, envoi, téléchargement) passe par
-// l'interface FileTransfer, implémentée avec expo-file-system dans
-// src/files.ts et par un faux en mémoire dans les tests.
+// Ce module et ceux de src/api n'importent rien de natif, et s'importent entre
+// eux avec l'extension .ts : Node les charge tels quels pour les tests (npm run
+// test:client). Tout ce qui touche aux fichiers locaux (taille, envoi,
+// téléchargement) passe par l'interface FileTransfer, implémentée avec
+// expo-file-system dans src/files.ts et par un faux en mémoire dans les tests.
+//
+// Ce module est la porte d'entrée : le reste de l'app n'importe rien de src/api.
+import { delay } from './api/delay.ts';
+import {
+  AgooError,
+  BAD_LOGIN_RESPONSE_MESSAGE,
+  checkCancelled,
+  httpErrorMessage,
+  NAME_TAKEN_MESSAGE,
+  NETWORK_MESSAGE,
+  RELOGIN_FAILED_MESSAGE,
+  SAME_FOLDER_MESSAGE,
+  SESSION_EXPIRED_MESSAGE,
+  TIMEOUT_MESSAGE,
+  UNAVAILABLE_MESSAGE,
+  UNREADABLE_RESPONSE_MESSAGE,
+  wakeFailedMessage,
+} from './api/errors.ts';
+import { encodePath, isInFolder, pathSegments } from './api/names.ts';
+import { fetchSameOrigin } from './api/redirects.ts';
+import { readSyncStatus, startSync } from './api/sync.ts';
+import {
+  parseUsage,
+  type AgooApi,
+  type AgooClientOptions,
+  type AgooConfig,
+  type ApiRequest,
+  type Attempt,
+  type DownloadOptions,
+  type FetchLike,
+  type FileTransfer,
+  type LocalFile,
+  type RequestOptions,
+  type ResourceItem,
+  type SyncStatus,
+  type UploadOptions,
+  type Usage,
+} from './api/types.ts';
+import {
+  UPLOAD_CHUNK_SIZE,
+  UPLOAD_RETRY_DELAYS_MS,
+  uploadFile,
+  type UploadDeps,
+} from './api/upload.ts';
 
-export type AgooConfig = {
-  baseUrl: string; // ex: https://agoo.example.com  (doit être en https)
-  user: string; // espace de noms API (segment d'URL après baseUrl)
-  login: string; // identifiant agOO envoyé au formulaire de login
-  password: string;
-  startUrl?: string; // par défaut: <baseUrl>/cgi-bin/start-fb.cgi
-};
-
-export type ResourceItem = {
-  name: string;
-  path: string;
-  size: number;
-  isDir: boolean;
-  isOffline: boolean;
-  unarchiveAsked: boolean;
-};
-
-// Espace de stockage du compte (GET api/usage), en octets. D'après le
-// client Python de référence :
-//  - total / used : le cache du serveur, espace temporaire où arrivent
-//    les envois avant d'être archivés ;
-//  - totalArch / usedArch : le disque d'archive (SSD). Absents si le
-//    serveur ne les donne pas.
-export type Usage = {
-  total: number;
-  used: number;
-  totalArch?: number;
-  usedArch?: number;
-};
-
-function isByteCount(v: unknown): v is number {
-  return typeof v === 'number' && Number.isFinite(v) && v >= 0;
-}
-
-// Réponse de api/usage vérifiée : total et used sont obligatoires, les
-// valeurs de l'archive seulement si elles sont toutes les deux valables.
-export function parseUsage(data: unknown): Usage | null {
-  const d = data as Record<string, unknown> | null;
-  if (!d || typeof d !== 'object' || !isByteCount(d.total) || !isByteCount(d.used)) return null;
-  const usage: Usage = { total: d.total, used: d.used };
-  if (isByteCount(d.totalArch) && isByteCount(d.usedArch)) {
-    usage.totalArch = d.totalArch;
-    usage.usedArch = d.usedArch;
-  }
-  return usage;
-}
-
-// Fichier présent sur l'appareil (seul l'URI file:// intéresse l'UI).
-export type LocalFile = { uri: string };
-
-// Résultat d'un transfert natif : le statut HTTP de la réponse. Une
-// erreur réseau (pas de réponse du tout) est signalée par une exception.
-export type TransferResult = { status: number };
-// Envoi d'un morceau : en plus du statut, la position atteinte côté
-// serveur (en-tête TUS Upload-Offset de la réponse), si elle est fournie.
-export type ChunkResult = { status: number; uploadOffset?: number };
-export type DownloadResult = { status: number; file?: LocalFile };
-
-// Accès aux fichiers locaux et transferts gérés nativement. Les
-// transferts ne passent pas par fetch() : ils lisent/écrivent le fichier
-// en flux, sans le charger en mémoire, et ne sont pas soumis au délai
-// global REQUEST_TIMEOUT_MS (seuls les délais d'inactivité du système
-// s'appliquent), ce qui permet des envois/téléchargements de plus de 60 s.
-export interface FileTransfer {
-  // Taille réelle, en octets, du fichier local.
-  fileSize(localUri: string): Promise<number>;
-  // Envoie (PATCH) les octets [offset, offset + length) du fichier comme
-  // corps brut de la requête. onProgress reçoit le nombre d'octets de ce
-  // morceau déjà envoyés ; signal permet d'annuler (AbortError).
-  upload(
-    url: string,
-    localUri: string,
-    opts: {
-      offset: number;
-      length: number;
-      headers: Record<string, string>;
-      onProgress?: (sent: number) => void;
-      signal?: AbortSignal;
-    }
-  ): Promise<ChunkResult>;
-  // Télécharge `url` dans le cache de l'app sous le nom `fileName`
-  // (assaini par l'implémentation, voir safeLocalFileName). Annulé, il
-  // rejette aussitôt et ne laisse pas de fichier.
-  download(
-    url: string,
-    fileName: string,
-    headers: Record<string, string>,
-    opts?: DownloadOptions
-  ): Promise<DownloadResult>;
-}
-
-// Options d'un téléchargement (downloadFile).
-export type DownloadOptions = {
-  // Octets reçus / taille annoncée par le serveur (-1 s'il ne la donne pas).
-  onProgress?: (received: number, total: number) => void;
-  signal?: AbortSignal;
-};
-
-export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
-
-export type AgooClientOptions = {
-  transfer: FileTransfer;
-  // Appelé quand la session est perdue : le serveur refuse le jeton, même
-  // renouvelé, ou le mot de passe. Le message est destiné à l'écran de
-  // connexion.
-  onSessionExpired?: (message: string) => void;
-  // Injectables pour les tests.
-  fetch?: FetchLike;
-  requestTimeoutMs?: number;
-  wakeWaitMs?: number;
-  uploadChunkSize?: number;
-  uploadRetryDelaysMs?: number[];
-};
-
-// Options d'un envoi de fichier (uploadFile).
-export type UploadOptions = {
-  // Remplacer le fichier distant s'il existe déjà.
-  override?: boolean;
-  // L'envoi a déjà été créé côté serveur lors d'une session précédente
-  // (coupure, app fermée) : on reprend là où le serveur s'est arrêté au
-  // lieu de recommencer.
-  resume?: boolean;
-  // Appelé dès que l'envoi existe côté serveur : à partir de là, il peut
-  // être repris avec resume.
-  onCreated?: () => void;
-  // Octets reçus par le serveur / taille totale.
-  onProgress?: (sent: number, total: number) => void;
-  signal?: AbortSignal;
-};
-
-// Segments d'un chemin distant : les barres initiales, finales ou doubles
-// ne comptent pas (« /Docs//a.txt » et « Docs/a.txt » sont le même fichier).
-export function pathSegments(path: string): string[] {
-  return path.split('/').filter(Boolean);
-}
-
-export function isSamePath(a: string, b: string): boolean {
-  return pathSegments(a).join('/') === pathSegments(b).join('/');
-}
-
-// Le fichier est-il directement dans ce dossier ('' ou '/' = racine) ?
-export function isInFolder(filePath: string, folder: string): boolean {
-  const file = pathSegments(filePath);
-  return file.length > 0 && isSamePath(file.slice(0, -1).join('/'), folder);
-}
-
-// Chemin distant encodé segment par segment. « . » et « .. » sont
-// refusés : encodeURIComponent les laisse tels quels, et un analyseur
-// d'URL les interprète (même écrits %2E%2E), ce qui ferait sortir la
-// requête de l'espace de l'utilisateur. Aucun fichier ne peut porter ces
-// noms : seul un chemin forgé est concerné.
-function encodePath(path: string): string {
-  const segments = pathSegments(path);
-  if (segments.some((s) => s === '.' || s === '..')) {
-    throw new AgooError(`Chemin invalide : ${path}`);
-  }
-  return segments.map(encodeURIComponent).join('/');
-}
-
-function delay(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(done, ms);
-    function done() {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', done);
-      resolve();
-    }
-    // Une annulation écourte l'attente (l'appelant vérifie ensuite).
-    signal?.addEventListener('abort', done, { once: true });
-  });
-}
-
-export class AgooError extends Error {
-  status?: number;
-  sessionExpired?: boolean;
-  // Pas de réponse du serveur (réseau coupé, délai dépassé).
-  network?: boolean;
-  // Annulé à la demande de l'utilisateur.
-  cancelled?: boolean;
-  // Envoi refusé à sa création : un fichier du même nom existe déjà. Un
-  // 409 reçu pendant l'envoi des morceaux (position décalée) n'en est pas
-  // un.
-  conflict?: boolean;
-
-  // Le message est destiné à l'utilisateur : ni URL (le lien personnel
-  // identifie son espace) ni texte d'erreur système. L'erreur d'origine,
-  // s'il y en a une, est gardée dans `cause` pour le débogage.
-  constructor(
-    message: string,
-    opts: {
-      status?: number;
-      sessionExpired?: boolean;
-      network?: boolean;
-      cancelled?: boolean;
-      conflict?: boolean;
-      cause?: unknown;
-    } = {}
-  ) {
-    super(message);
-    this.name = 'AgooError';
-    this.status = opts.status;
-    this.sessionExpired = opts.sessionExpired;
-    this.network = opts.network;
-    this.cancelled = opts.cancelled;
-    this.conflict = opts.conflict;
-    if (opts.cause !== undefined) this.cause = opts.cause;
-  }
-}
-
-export const UNEXPECTED_ERROR_MESSAGE = 'Une erreur inattendue est survenue.';
-
-// Message à montrer pour une erreur quelconque. Celui d'une AgooError est
-// rédigé pour l'utilisateur ; le texte d'une autre erreur (module natif,
-// système) peut contenir des chemins de fichiers ou des détails techniques
-// en anglais : il est remplacé par `fallback`.
-export function userMessage(e: unknown, fallback: string = UNEXPECTED_ERROR_MESSAGE): string {
-  return e instanceof AgooError ? e.message : fallback;
-}
-
-// Arrête un transfert annulé.
-export function checkCancelled(signal?: AbortSignal): void {
-  if (signal?.aborted) throw new AgooError('Transfert annulé', { cancelled: true });
-}
-
-export function isCancelledError(e: unknown): boolean {
-  return e instanceof AgooError && e.cancelled === true;
-}
-
-// Erreur passagère pendant l'envoi d'un morceau ou la reprise d'un envoi,
-// après laquelle on redemande au serveur où il en est puis on continue :
-// réseau coupé, envoi inconnu du serveur (404, par exemple après un
-// redémarrage de l'instance), position différente de celle attendue (409),
-// erreur serveur (5xx).
-function isRecoverableChunkError(e: unknown): boolean {
-  if (!(e instanceof AgooError) || e.sessionExpired || e.cancelled) return false;
-  if (e.network) return true;
-  const status = e.status ?? 0;
-  return status === 404 || status === 409 || status >= 500;
-}
-
-// Vrai si l'erreur signale une session perdue : l'app a déjà renvoyé
-// l'utilisateur à l'écran de connexion, inutile d'afficher une alerte.
-export function isSessionExpiredError(e: unknown): boolean {
-  return e instanceof AgooError && e.sessionExpired === true;
-}
-
-export const SESSION_EXPIRED_MESSAGE = 'Session expirée, merci de te reconnecter.';
-export const RELOGIN_FAILED_MESSAGE =
-  'Le serveur était en veille : il a été réveillé mais la reconnexion automatique a échoué. Vérifie tes identifiants puis reconnecte-toi.';
-export const BAD_CREDENTIALS_MESSAGE = 'Identifiant ou mot de passe incorrect.';
-export const NETWORK_MESSAGE = 'Connexion au serveur impossible. Vérifie ta connexion internet.';
-export const TIMEOUT_MESSAGE =
-  "Le serveur ne répond pas : délai d'attente dépassé. Réessaie plus tard.";
-// `reason` : voir wakeInstance (code HTTP, délai dépassé, réseau).
-export function wakeFailedMessage(reason: string): string {
-  return `Le serveur est en veille et son réveil a échoué (${reason}). Réessaie dans quelques minutes.`;
-}
-export const UNAVAILABLE_MESSAGE =
-  'Le serveur reste indisponible après plusieurs tentatives. Réessaie dans quelques minutes.';
-export const REDIRECT_REFUSED_MESSAGE =
-  'Le serveur a renvoyé vers une autre adresse : demande bloquée par sécurité.';
-const TOO_MANY_REDIRECTS_MESSAGE =
-  'Le serveur renvoie la demande en boucle (trop de redirections).';
-const BAD_LOGIN_RESPONSE_MESSAGE = 'Réponse inattendue du serveur à la connexion.';
-const UNREADABLE_RESPONSE_MESSAGE = 'Réponse illisible du serveur (JSON invalide).';
-
-// Déplacements refusés (voir moveFile).
-export const SAME_FOLDER_MESSAGE = 'Le fichier est déjà dans ce dossier.';
-export const NAME_TAKEN_MESSAGE =
-  'Un élément du même nom existe déjà dans le dossier de destination.';
-
-// Message d'une réponse HTTP d'erreur. Le code reste affiché : il aide à
-// comprendre le problème sans rien révéler.
-export function httpErrorMessage(status: number, isLogin = false): string {
-  // File Browser, sur lequel repose agOO, répond 403 à un mauvais mot de
-  // passe.
-  if (isLogin && (status === 401 || status === 403)) return BAD_CREDENTIALS_MESSAGE;
-  if (status === 403) return 'Accès refusé par le serveur (HTTP 403).';
-  if (status === 404) return 'Élément introuvable sur le serveur (HTTP 404).';
-  if (status === 413) return 'Fichier trop volumineux pour le serveur (HTTP 413).';
-  if (status === 429) return 'Trop de demandes : réessaie dans quelques minutes (HTTP 429).';
-  if (status >= 500) return `Erreur du serveur (HTTP ${status}). Réessaie plus tard.`;
-  return `Demande refusée par le serveur (HTTP ${status}).`;
-}
-
-// Redirections suivies au plus, et codes de redirection (fetch).
-const MAX_REDIRECTS = 5;
-const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-
-type PlainRequest = {
-  method: string;
-  url: string;
-  headers: Record<string, string>;
-  body?: BodyInit;
-};
-
-// Requête à envoyer après une redirection, selon les règles de fetch :
-// 303 (et 301/302 après un POST) -> GET sans corps ; 307/308 -> même
-// méthode, même corps.
-function redirectedRequest(req: PlainRequest, status: number, url: string): PlainRequest {
-  const toGet =
-    (status === 303 && req.method !== 'GET' && req.method !== 'HEAD') ||
-    ((status === 301 || status === 302) && req.method === 'POST');
-  if (!toGet) return { ...req, url };
-  const headers = Object.fromEntries(
-    Object.entries(req.headers).filter(([k]) => k.toLowerCase() !== 'content-type')
-  );
-  return { method: 'GET', url, headers };
-}
+export * from './api/errors.ts';
+export * from './api/names.ts';
+export * from './api/types.ts';
+export { UPLOAD_CHUNK_SIZE } from './api/upload.ts';
 
 // Jeton de connexion plausible : un jeton HTTP « token68 » (RFC 7235 :
 // lettres, chiffres, - . _ ~ + /, puis des = éventuels), ce qui couvre
@@ -338,46 +77,6 @@ function isPlausibleToken(token: string): boolean {
 const REQUEST_TIMEOUT_MS = 60_000;
 const WAKE_WAIT_MS = 5_000;
 const MAX_ATTEMPTS = 4;
-// Taille d'un morceau d'envoi : celle qu'utilise par défaut l'interface
-// web de File Browser (sur laquelle repose agOO) pour ses envois TUS.
-export const UPLOAD_CHUNK_SIZE = 10 * 1024 * 1024;
-// Attentes avant chaque nouvel essai d'un morceau après une erreur
-// passagère (le nombre d'éléments est le nombre d'essais).
-const UPLOAD_RETRY_DELAYS_MS = [2_000, 5_000, 10_000, 20_000, 30_000];
-
-// Code de fin d'une synchronisation (0 : réussie), ou null si elle n'est pas
-// finie.
-export type SyncStatus = number | null;
-
-// Interface commune utilisée par l'UI (BrowserScreen, App) afin qu'un
-// client de démonstration (données factices, sans réseau) puisse se
-// substituer au vrai client sans changer l'écran de navigation.
-export interface AgooApi {
-  listResources(path?: string): Promise<ResourceItem[]>;
-  deleteFile(path: string): Promise<void>;
-  requestUnarchive(path: string): Promise<void>;
-  moveFile(sourcePath: string, destinationFolder: string): Promise<void>;
-  // Lance une synchronisation et rend son identifiant, pour syncStatus.
-  synchronize(): Promise<string>;
-  syncStatus(jobId: string): Promise<SyncStatus>;
-  getUsage(): Promise<Usage>;
-  // La taille déclarée au serveur est toujours celle du fichier local.
-  uploadFile(remotePath: string, localUri: string, opts?: UploadOptions): Promise<void>;
-  downloadFile(path: string, fileName: string, opts?: DownloadOptions): Promise<LocalFile>;
-  logout(): void;
-}
-
-type RequestOptions = {
-  headers?: Record<string, string>;
-  isLogin?: boolean;
-  // Requête d'arrière-plan, que personne n'attend : elle ne réveille pas le
-  // serveur et ne renouvelle pas la session (ce qui pourrait le réveiller).
-  passive?: boolean;
-};
-
-// Une tentative d'envoi : statut HTTP obtenu et valeur à renvoyer en cas
-// de succès (Response pour fetch, fichier pour un téléchargement...).
-type Attempt<T> = { status: number; value: T };
 
 export class AgooClient implements AgooApi {
   private token: string | null = null;
@@ -426,26 +125,13 @@ export class AgooClient implements AgooApi {
     return this.cfg.startUrl ?? `${this.cfg.baseUrl.replace(/\/+$/, '')}/cgi-bin/start-fb.cgi`;
   }
 
-  private isSameOrigin(url: string): boolean {
-    try {
-      return new URL(url).origin === this.origin;
-    } catch {
-      return false;
-    }
-  }
-
   // Requête fetch avec délai global (requêtes d'API courtes uniquement :
   // les transferts de fichiers passent par FileTransfer). Un délai
   // dépassé devient une AgooError réseau.
   //
-  // Redirections : suivies seulement vers la même origine (même serveur,
-  // en https). Ces requêtes portent le mot de passe (connexion) ou le
-  // jeton (X-Auth) : en suivant une redirection vers un autre serveur, la
-  // plateforme les lui transmettrait (OkHttp, sur Android, ne retire que
-  // l'en-tête Authorization). D'où redirect: 'manual' (pris en charge par
-  // expo/fetch, le fetch de l'app) et le suivi fait ici.
-  // followAnyRedirect : pour le réveil du serveur, qui ne porte ni l'un
-  // ni l'autre.
+  // Redirections : suivies seulement vers le même serveur (voir
+  // src/api/redirects.ts). followAnyRedirect : pour le réveil du serveur, qui
+  // ne porte ni le mot de passe ni le jeton.
   private async rawFetch(
     method: string,
     url: string,
@@ -460,36 +146,8 @@ export class AgooClient implements AgooApi {
       if (followAnyRedirect) {
         return await this.fetchImpl(url, { method, headers, body, signal });
       }
-      let req: PlainRequest = { method, url, headers, body };
-      for (let redirects = 0; ; redirects++) {
-        const res = await this.fetchImpl(req.url, {
-          method: req.method,
-          headers: req.headers,
-          body: req.body,
-          signal,
-          redirect: 'manual',
-        });
-        // Réponse venue d'ailleurs (redirection suivie malgré 'manual') :
-        // inutilisable.
-        if (res.url && !this.isSameOrigin(res.url)) {
-          throw new AgooError(REDIRECT_REFUSED_MESSAGE, { status: res.status });
-        }
-        const location = REDIRECT_STATUSES.has(res.status) ? res.headers.get('Location') : null;
-        if (!location) return res;
-        let next: string | null = null;
-        try {
-          next = new URL(location, req.url).href;
-        } catch {
-          // Location illisible : refusée ci-dessous
-        }
-        if (!next || !this.isSameOrigin(next)) {
-          throw new AgooError(REDIRECT_REFUSED_MESSAGE, { status: res.status });
-        }
-        if (redirects >= MAX_REDIRECTS) {
-          throw new AgooError(TOO_MANY_REDIRECTS_MESSAGE, { status: res.status });
-        }
-        req = redirectedRequest(req, res.status, next);
-      }
+      const req = { method, url, headers, body };
+      return await fetchSameOrigin(this.fetchImpl, this.origin, req, signal);
     } catch (e) {
       if (e instanceof AgooError) throw e;
       if (signal.aborted) throw new AgooError(TIMEOUT_MESSAGE, { network: true, cause: e });
@@ -624,18 +282,15 @@ export class AgooClient implements AgooApi {
     }
   }
 
-  // Requête d'API classique (fetch).
-  private request(
-    method: string,
-    path: string,
-    opts: RequestOptions & { body?: BodyInit } = {}
-  ): Promise<Response> {
+  // Requête d'API classique (fetch). Un champ, et non une méthode : elle est
+  // passée telle quelle aux fonctions de src/api.
+  private readonly request: ApiRequest = (method, path, opts = {}) => {
     const url = `${this.rootUrl()}/${path}`;
     return this.withRetries(async (headers) => {
       const res = await this.rawFetch(method, url, headers, opts.body);
       return { status: res.status, value: res };
     }, opts);
-  }
+  };
 
   // Lecture du corps JSON : une réponse illisible devient une AgooError
   // claire au lieu d'une SyntaxError brute.
@@ -744,54 +399,15 @@ export class AgooClient implements AgooApi {
     await this.request('DELETE', `api/resources/${target}`);
   }
 
-  // Déclenche une synchronisation (archivage des fichiers déposés,
-  // récupération des fichiers désarchivés). D'après le manuel officiel,
-  // cette étape n'est actuellement PAS automatique côté serveur : il faut
-  // la lancer manuellement pour que les envois/rappels aboutissent.
-  // Mécanisme : on dépose un petit fichier "sentinelle" ; le serveur
-  // détecte son apparition et met le job en file d'attente (même
-  // principe que async_synchronize() dans la lib Python de référence).
+  // Synchronisation : voir src/api/sync.ts.
   async synchronize(): Promise<string> {
     this.ensureAuth();
-    const now = new Date();
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const jobId =
-      `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
-      `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}` +
-      Math.random().toString(16).slice(2, 14).padEnd(12, '0');
-    const content = `Automatic sync request queued at ${now.toISOString()}\n%ID:${jobId}%\n`;
-
-    const tusPath = `api/tus/${encodePath('_sgbdb/archUnarchAsked')}`;
-    await this.request('POST', `${tusPath}?override=true`, {
-      headers: { 'Upload-Length': String(content.length) },
-    });
-    await this.request('PATCH', tusPath, {
-      headers: {
-        'Content-Type': 'application/offset+octet-stream',
-        'Tus-Resumable': '1.0.0',
-        'Upload-Offset': '0',
-      },
-      body: content,
-    });
-    return jobId;
+    return startSync(this.request);
   }
 
-  // La synchronisation finie, le serveur écrit son résultat dans un petit
-  // fichier (« Status: 0 ») ; jusque-là, ce fichier n'existe pas. Illisible,
-  // il est sans doute en cours d'écriture : pas encore finie.
   async syncStatus(jobId: string): Promise<SyncStatus> {
     this.ensureAuth();
-    let res: Response;
-    try {
-      res = await this.request('GET', `api/raw/${encodePath(`_sgbdb/finished.${jobId}`)}`, {
-        passive: true,
-      });
-    } catch (e) {
-      if (e instanceof AgooError && e.status === 404) return null;
-      throw e;
-    }
-    const match = /^Status: (\d+)\s*$/m.exec(await res.text());
-    return match ? Number(match[1]) : null;
+    return readSyncStatus(this.request, jobId);
   }
 
   // Demande le rappel depuis l'archive (SSD hors ligne) vers le stockage temp.
@@ -838,258 +454,18 @@ export class AgooClient implements AgooApi {
     await this.request('PATCH', `api/resources/${source}?${qs}`);
   }
 
-  // Envoi TUS par morceaux, avec reprise.
-  //
-  //  1. Création (POST, Upload-Length = taille réelle du fichier local),
-  //     sauf en reprise (resume) : on demande alors au serveur où il en est.
-  //  2. Envoi du contenu par morceaux de UPLOAD_CHUNK_SIZE (PATCH avec
-  //     Upload-Offset), lus nativement depuis le fichier.
-  //  3. Après une erreur passagère (réseau coupé, serveur redémarré...),
-  //     on demande au serveur la position atteinte (HEAD) et on continue à
-  //     partir de là, jusqu'à UPLOAD_RETRY_DELAYS_MS.length essais de
-  //     suite ; une demande qui échoue à son tour est un essai raté comme
-  //     un autre. Si le serveur ne connaît plus l'envoi (instance
-  //     redémarrée après une mise en veille), il est recommencé : le
-  //     fichier distant incomplet est le nôtre, il est remplacé.
+  // Envoi par morceaux, avec reprise : voir src/api/upload.ts.
   async uploadFile(remotePath: string, localUri: string, opts: UploadOptions = {}): Promise<void> {
     this.ensureAuth();
-    const tusPath = `api/tus/${encodePath(remotePath)}`;
-    const { signal } = opts;
-
-    // Taille réelle du fichier local, et non celle annoncée par le
-    // sélecteur de documents (pas toujours fiable) : le serveur refuse ou
-    // tronque un envoi dont la longueur ne correspond pas à Upload-Length.
-    let size: number;
-    try {
-      size = await this.transfer.fileSize(localUri);
-    } catch (e) {
-      throw new AgooError('Fichier local introuvable ou illisible.', { cause: e });
-    }
-
-    const url = `${this.rootUrl()}/${tusPath}`;
-    // Position atteinte, ou null s'il faut la demander au serveur.
-    let offset: number | null = null;
-    if (!opts.resume) {
-      // Jamais rejouée : si le serveur l'avait reçue sans que sa réponse
-      // arrive, la seconde donnerait un faux « ce fichier existe déjà ».
-      await this.createUpload(tusPath, size, opts.override === true);
-      opts.onCreated?.();
-      opts.onProgress?.(0, size);
-      offset = 0;
-    }
-
-    // Essais ratés de suite : seul un morceau reçu remet le compte à zéro.
-    let failures = 0;
-    for (;;) {
-      checkCancelled(signal);
-      try {
-        if (offset === null) {
-          const reached = await this.resumeUpload(tusPath, remotePath, size, signal);
-          opts.onCreated?.();
-          opts.onProgress?.(reached === 'complete' ? size : reached, size);
-          if (reached === 'complete') return;
-          offset = reached;
-        }
-        offset = await this.sendChunk(url, localUri, offset, size, opts);
-        failures = 0;
-        opts.onProgress?.(offset, size);
-        // Vérifié après l'envoi d'un morceau : un fichier vide est tout de
-        // même envoyé (un PATCH vide).
-        if (offset >= size) return;
-      } catch (e) {
-        checkCancelled(signal);
-        if (!isRecoverableChunkError(e) || failures >= this.uploadRetryDelaysMs.length) throw e;
-        await delay(this.uploadRetryDelaysMs[failures], signal);
-        failures += 1;
-        offset = null;
-      }
-    }
+    const deps: UploadDeps = {
+      rootUrl: this.rootUrl(),
+      transfer: this.transfer,
+      request: this.request,
+      withRetries: (send, options) => this.withRetries(send, options),
+      stat: (path) => this.stat(path),
+      chunkSize: this.uploadChunkSize,
+      retryDelaysMs: this.uploadRetryDelaysMs,
+    };
+    await uploadFile(deps, remotePath, localUri, opts);
   }
-
-  // Envoie le morceau qui commence à `start` et rend la position atteinte.
-  private async sendChunk(
-    url: string,
-    localUri: string,
-    start: number,
-    size: number,
-    { onProgress, signal }: UploadOptions
-  ): Promise<number> {
-    const length = Math.min(this.uploadChunkSize, size - start);
-    const reached = await this.withRetries(
-      async (headers) => {
-        const res = await this.transfer.upload(url, localUri, {
-          offset: start,
-          length,
-          headers,
-          signal,
-          onProgress: (sent) => onProgress?.(start + Math.min(sent, length), size),
-        });
-        return { status: res.status, value: res.uploadOffset };
-      },
-      {
-        // Content-Type fixé explicitement : le corps est envoyé tel quel,
-        // sans type MIME déduit du fichier — un type "image/png" à la place
-        // de application/offset+octet-stream faisait répondre 415 au serveur.
-        headers: {
-          'Content-Type': 'application/offset+octet-stream',
-          'Tus-Resumable': '1.0.0',
-          'Upload-Offset': String(start),
-        },
-        signal,
-      }
-    );
-    return reached !== undefined && reached > start && reached <= size ? reached : start + length;
-  }
-
-  // D'où continuer un envoi déjà créé, ou 'complete' s'il est arrivé en
-  // entier. Inconnu du serveur, il est recréé et repart de zéro.
-  private async resumeUpload(
-    tusPath: string,
-    remotePath: string,
-    size: number,
-    signal?: AbortSignal
-  ): Promise<number | 'complete'> {
-    const state = await this.uploadState(tusPath, remotePath, size);
-    if (state !== null) return state;
-    checkCancelled(signal);
-    await this.createUpload(tusPath, size, true);
-    return 0;
-  }
-
-  // Création de l'envoi (POST TUS).
-  private async createUpload(tusPath: string, size: number, override: boolean): Promise<void> {
-    try {
-      await this.request('POST', `${tusPath}?override=${override}`, {
-        headers: { 'Upload-Length': String(size), 'Tus-Resumable': '1.0.0' },
-      });
-    } catch (e) {
-      if (e instanceof AgooError && e.status === 409 && !override) {
-        throw new AgooError(
-          'Un fichier existe déjà à cet emplacement distant. Réessaie avec "remplacer".',
-          { status: 409, conflict: true }
-        );
-      }
-      throw e;
-    }
-  }
-
-  // Où en est un envoi côté serveur : position atteinte (octets reçus),
-  // 'complete' si le fichier est déjà entièrement là, ou null si le
-  // serveur ne connaît pas (ou plus) cet envoi et qu'il faut recommencer.
-  private async uploadState(
-    tusPath: string,
-    remotePath: string,
-    size: number
-  ): Promise<number | 'complete' | null> {
-    try {
-      const res = await this.request('HEAD', tusPath, { headers: { 'Tus-Resumable': '1.0.0' } });
-      // En-tête absent ou vide : position inconnue (Number(null) et
-      // Number('') valent 0, ce qui ferait repartir de 0 sans recréer).
-      const reached = headerNumber(res.headers.get('Upload-Offset'));
-      const length = headerNumber(res.headers.get('Upload-Length')) ?? size;
-      // Un envoi d'une autre taille à ce chemin n'est pas le nôtre.
-      if (
-        reached !== null &&
-        Number.isInteger(reached) &&
-        reached >= 0 &&
-        reached <= size &&
-        length === size
-      ) {
-        return reached === size ? 'complete' : reached;
-      }
-    } catch (e) {
-      if (!(e instanceof AgooError) || (e.status !== 404 && e.status !== 410)) throw e;
-    }
-    // Envoi inconnu : soit il est terminé (le serveur l'oublie alors),
-    // soit il a été perdu. Le fichier distant le dit.
-    const item = await this.stat(remotePath);
-    if (item && !item.isDir && item.size === size) return 'complete';
-    return null;
-  }
-}
-
-// Valeur numérique d'un en-tête, ou null s'il est absent ou vide.
-function headerNumber(value: string | null): number | null {
-  if (value === null || value.trim() === '') return null;
-  return Number(value);
-}
-
-// Conflit d'envoi : un fichier du même nom existait déjà à la création.
-export function isUploadConflictError(e: unknown): boolean {
-  return e instanceof AgooError && e.conflict === true;
-}
-
-// Code HTTP contenu dans le message d'une erreur de téléchargement
-// d'expo-file-system (« Unable to download a file: server returned HTTP
-// 401 » sur iOS, « ...: HTTP 401 » sur Android, « response has status
-// 401 » pour l'ancienne API), ou null s'il n'y en a pas (erreur réseau).
-export function httpStatusFromDownloadError(message: unknown): number | null {
-  if (typeof message !== 'string') return null;
-  const match = /(?:\bHTTP|\bstatus:?)\s*(\d{3})\b/i.exec(message);
-  return match ? Number(match[1]) : null;
-}
-
-// Longueur maximale (en octets UTF-8) d'un nom de fichier local : les
-// systèmes de fichiers mobiles limitent un nom à 255 octets.
-const MAX_FILE_NAME_BYTES = 200;
-
-function utf8Length(s: string): number {
-  let n = 0;
-  for (const ch of s) {
-    const cp = ch.codePointAt(0) ?? 0;
-    n += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
-  }
-  return n;
-}
-
-function truncateUtf8(s: string, maxBytes: number): string {
-  let out = '';
-  let n = 0;
-  for (const ch of s) {
-    const len = utf8Length(ch);
-    if (n + len > maxBytes) break;
-    out += ch;
-    n += len;
-  }
-  return out;
-}
-
-// Nom de fichier local sûr, dérivé d'un nom venu du serveur (donc non
-// fiable) : un seul segment, sans séparateur de chemin, sans '.'/'..' ni
-// point initial, sans caractère qui changerait le sens d'une URI file://
-// (%, ?, #) ni caractère de contrôle. Le fichier écrit reste donc dans le
-// dossier de destination prévu, quel que soit le nom reçu.
-// suffix : ajouté avant l'extension (« rapport (1).pdf »).
-export function safeLocalFileName(name: string, suffix = ''): string {
-  const cleaned =
-    String(name ?? '')
-      .replace(/[\u0000-\u001f\u007f]/g, '')
-      .replace(/[/\\%?#:*"<>|]/g, '_')
-      .trim()
-      .replace(/^\.+/, '')
-      .trim() || 'fichier';
-  const ext = /\.[^.]{1,10}$/.exec(cleaned)?.[0] ?? '';
-  const end = suffix + ext;
-  const base = cleaned.slice(0, cleaned.length - ext.length);
-  return truncateUtf8(base, MAX_FILE_NAME_BYTES - utf8Length(end)) + end;
-}
-
-export function joinPath(base: string, name: string): string {
-  return base ? `${base}/${name}` : name;
-}
-
-export function formatBytes(n: number): string {
-  if (!Number.isFinite(n)) return '?';
-  const units = ['o', 'Ko', 'Mo', 'Go', 'To'];
-  let v = n;
-  let i = 0;
-  // Valeur arrondie avant de choisir l'unité : 1 048 500 octets font
-  // « 1,0 Mo », et non « 1024 Ko ».
-  while (Math.round(v) >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i += 1;
-  }
-  const decimals = i === 0 || Number(v.toFixed(1)) >= 10 ? 0 : 1;
-  // Virgule décimale, à la française : « 7,4 Go ».
-  return `${v.toFixed(decimals).replace('.', ',')} ${units[i]}`;
 }

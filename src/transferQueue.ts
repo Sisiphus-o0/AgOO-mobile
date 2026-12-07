@@ -7,7 +7,7 @@
 // reprend au lancement suivant, là où le serveur s'est arrêté
 // (uploadFile avec resume, voir agoo.ts).
 //
-// Comme agoo.ts, ce module n'a aucune dépendance à l'exécution :
+// Ce module n'a aucune dépendance à l'exécution :
 // stockage, fichiers et notification lui sont fournis (src/uploads.ts
 // pour l'app, des faux pour les tests).
 import type { AgooApi } from './agoo';

@@ -153,7 +153,7 @@ téléphone, ce que des tests ne peuvent qu'imiter. Il est à part, pour ne rien
   - **Suivi de synchronisation** : une lecture de plus de 30 s suivie d'un aller-retour hors de l'app en lance une seconde.
   - Chaque défaut est d'abord vu échouer dans un test.
 
-- [ ] **Lot 7 — `src/agoo.ts` découpé**
+- [x] **Lot 7 ✅ — `src/agoo.ts` découpé**
   - Moins de 500 lignes par fichier : erreurs et messages, chemins et noms, redirections, envois. La classe `AgooClient` en fait à elle
     seule 610 : ses envois sortent en fonctions, qui reçoivent ce dont elles ont besoin (`request`, `withRetries`). `src/agoo.ts` reste la porte d'entrée : **aucun import de l'app ni des tests ne change**. Aucun changement de comportement : les tests
     passent sans être modifiés.
@@ -236,6 +236,11 @@ Quand tu pourras, avec l'APK de la CI (onglet **Actions › APK Android**). Rien
   et l'ancien lien. Il repart maintenant de zéro.
 - Choix fait seul : à la déconnexion, le drapeau du verrouillage est effacé en premier. Si les identifiants, eux, ne peuvent pas l'être, l'app ne
   se reconnecte au moins plus toute seule.
+
+**Lot 7** (23:08 – 23:11) ✅
+- `src/agoo.ts` : de 1 095 à 471 lignes. Le reste est dans `src/api/` (types, erreurs, noms et chemins, redirections, envois, synchronisation), 232
+  lignes au plus. Aucun test n'a été touché ; ligne à ligne, seules les signatures changent. Les bundles iOS et Android se construisent.
+- La CI du lot 5, qui importait déjà des modules en `.ts`, est verte : Node 22 les accepte.
 
 ## Bilan
 
