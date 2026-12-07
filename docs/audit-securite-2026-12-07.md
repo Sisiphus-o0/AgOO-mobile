@@ -2,6 +2,8 @@
 
 > [!NOTE]
 > La branche `securite` a été fusionnée dans `master`, avec les branches `stockage` et `suite` qui la prolongent (130 tests après la fusion, contre 100 ici). L'état à jour est dans le [README](../README.md).
+>
+> Depuis, la [phase 1 « Fiabilité »](phases/phase-1-fiabilite.md) a corrigé les points 7 et 8 de « Reste à faire ».
 
 Branche `securite`, partie de `master` @ `e2d9360`. Première passe sur le client API, le stockage des identifiants, les fichiers locaux, la configuration native et les écrans. Ce rapport liste ce qui a été corrigé, ce qui a été vérifié sans problème, et ce qui reste à faire, en particulier les points qui demandent une décision du propriétaire du dépôt.
 
@@ -56,8 +58,8 @@ Corrigé au passage (bug, pas une faille) : `expo/fetch` rejette un délai dépa
 4. **Redirections des transferts natifs.** Les envois par morceaux et les téléchargements passent par expo-file-system, qui suit les redirections sans option pour l'empêcher. Le jeton `X-Auth` peut donc suivre une redirection vers un autre serveur, mais pas le mot de passe, qui ne passe que par `fetch`. Il faudrait une option en amont (expo-file-system) ou un module natif.
 5. **Sauvegarde iCloud (iOS).** Les fichiers en attente d'envoi et la file sont dans `Documents`, inclus dans la sauvegarde iCloud. expo-file-system n'expose pas `NSURLIsExcludedFromBackupKey`. Il faudrait un peu de code natif, ou ranger ces fichiers dans un dossier exclu.
 6. **Jeton non révoqué à la déconnexion.** File Browser utilise des JWT sans révocation : un jeton reste valable jusqu'à son expiration (2 h par défaut côté serveur). C'est une limite du serveur.
-7. **« Utiliser un autre compte » sur l'écran verrouillé au démarrage.** Ce bouton efface les identifiants sans empreinte, et une connexion à un autre compte abandonne les envois en attente. Il n'y a pas de fuite de données, mais un tiers peut provoquer cette perte. On pourrait ajouter une confirmation.
-8. **Alerte native au-dessus de l'écran verrouillé** (déjà dans le README) : une confirmation ouverte au moment du verrouillage reste visible.
+7. **« Utiliser un autre compte » sur l'écran verrouillé au démarrage.** Ce bouton efface les identifiants sans empreinte, et une connexion à un autre compte abandonne les envois en attente. Il n'y a pas de fuite de données, mais un tiers peut provoquer cette perte. On pourrait ajouter une confirmation. **Corrigé** (phase 1, lot 7) : la confirmation est toujours demandée, avec le nombre d'envois perdus.
+8. **Alerte native au-dessus de l'écran verrouillé** (déjà dans le README) : une confirmation ouverte au moment du verrouillage reste visible. **Corrigé** (phase 1, lot 7) : plus d'alerte native ; les questions se ferment au verrouillage.
 
 ## À tester sur un téléphone
 

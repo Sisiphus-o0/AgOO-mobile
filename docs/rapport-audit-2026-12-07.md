@@ -3,7 +3,9 @@
 > [!NOTE]
 > Audit de `master` au commit `e2d9360`. Les numéros de ligne renvoient à ce commit. La colonne « Sur `suite` » donne l'état de chaque point sur la branche `suite` au commit `9c72aeb` (elle contient aussi `securite` et `stockage`), vérifié dans le code de cette branche.
 >
-> Depuis, `suite` a été fusionnée dans `master` : la colonne « Sur `suite` » décrit donc maintenant `master`. Le point 1 y est corrigé, avec ses tests (`test/transferQueue.test.ts`) ; les points « Ouvert » le restent. L'état à jour est dans le [README](../README.md).
+> Depuis, `suite` a été fusionnée dans `master` : la colonne « Sur `suite` » décrit donc maintenant `master`. Le point 1 y est corrigé, avec ses tests (`test/transferQueue.test.ts`) ; les points « Ouvert » l'étaient encore. L'état à jour est dans le [README](../README.md).
+>
+> La [phase 1 « Fiabilité »](phases/phase-1-fiabilite.md), le même jour, a corrigé les points 2, 3 et 5. Restent ouverts les points 8 et 9, et la sauvegarde iCloud (point 6).
 
 Aucun code n'a été modifié pendant cet audit.
 
@@ -19,11 +21,11 @@ Rien n'a été essayé sur un téléphone, et la compilation native n'a pas ét�
 
 | # | Point | Gravité | Sur `suite` |
 | --- | --- | --- | --- |
-| 1 | Session expirée pendant une file d'envois : tous les envois passent « en échec » | **Bug** | **Toujours présent** (reproduit) |
-| 2 | Jeton expiré : retour à l'écran de connexion au lieu d'une reconnexion silencieuse | Moyen | Ouvert |
-| 3 | « Se déconnecter » depuis l'écran verrouillé, sans confirmation | Moyen | Ouvert |
+| 1 | Session expirée pendant une file d'envois : tous les envois passent « en échec » | **Bug** | **Toujours présent** (reproduit) ; depuis, corrigé (`f00cff9`) |
+| 2 | Jeton expiré : retour à l'écran de connexion au lieu d'une reconnexion silencieuse | Moyen | Ouvert ; depuis, corrigé (phase 1, lot 3) |
+| 3 | « Se déconnecter » depuis l'écran verrouillé, sans confirmation | Moyen | Ouvert ; depuis, corrigé (phase 1, lot 7) |
 | 4 | Mauvais mot de passe : message brut avec l'URL et « HTTP 403 » | Moyen | Corrigé (`503c0e1`) |
-| 5 | « Déplacer » possible vers le dossier où le fichier se trouve déjà | Mineur | Ouvert |
+| 5 | « Déplacer » possible vers le dossier où le fichier se trouve déjà | Mineur | Ouvert ; depuis, corrigé (phase 1, lot 1), plus grave que prévu |
 | 6 | Sauvegarde Android active (`allowBackup` non défini, donc `true`) | Sécurité | Corrigé (`6eb8cfe`) |
 | 7 | Trousseau iOS en `WHEN_UNLOCKED` (migre vers un nouvel iPhone) | Sécurité | Corrigé (`6eb8cfe`) |
 | 8 | Copie de chaque morceau d'envoi qui bloque le code JavaScript | Performance | Ouvert |
@@ -100,7 +102,7 @@ La documentation Android prévient que le type de service `dataSync` pourrait di
 | ESLint et Prettier en intégration continue | Fait (`b61a72f`) |
 | Mettre en cache les listes de dossiers | Fait (`e0a8b98`, cache en mémoire) |
 | Affichage de l'espace utilisé | Fait (`3b0ca96`) |
-| Factoriser les actions de `BrowserScreen` | Fait en partie (`743220c`) ; le fichier passe de 764 à 973 lignes |
+| Factoriser les actions de `BrowserScreen` | Fait en partie (`743220c`) ; le fichier passe de 764 à 973 lignes ; depuis, découpé (phase 1, lot 8) |
 | Tests du stockage | Fait pour les identifiants (`f7afc7c`) |
 | Tests sur téléphone (notification, coupure, reprise TUS, déplacement) | Ouvert (essais en émulateur : `9c72aeb`) |
 | Épinglage de certificat | Ouvert |

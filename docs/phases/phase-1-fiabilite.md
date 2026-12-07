@@ -1,6 +1,6 @@
 # Phase 1 — Fiabilité : rien ne se perd, rien ne s'arrête sans raison
 
-> **Statut** : 🚧 lancée le 07/12/2026 à 18:25
+> **Statut** : ✅ terminée le 07/12/2026 (18:25 – 19:33) : les neuf lots sont faits
 > **Lancer** : `/clear`, puis `/goal lis et applique docs/phases/phase-1-fiabilite.md ; le goal est fini quand chaque lot est ✅, ⚠️ ou « pas commencé » et que le bilan est poussé (un lot ⚠️ compte comme fini, rien n'attend de réponse de ma part)`
 >
 > **Chaque lot se termine par** : tests → factoriser → sous-agent `/simplify` → la barrière verte (plus bas) → relecture de
@@ -155,7 +155,7 @@ téléphone se font après, avec l'APK (« À tester par toi »).
   - Moins de 500 lignes : le dossier affiché, l'espace, les envois et les téléchargements sortent en hooks ou en modules. **Aucun
     changement visible** : les tests d'écran passent sans être modifiés.
 
-- [ ] **Lot 9 — Documentation, CI, bilan**
+- [x] ✅ **Lot 9 — Documentation, CI, bilan**
   - README (fonctions, architecture, limites, cases cochées) ; l'état des points dans les deux audits ; la CI de la fin ; le bilan.
 
 ## Contraintes propres à cette phase
@@ -255,15 +255,73 @@ Début : lundi 07/12/2026, 18:25. Aucun nouveau lot (sauf le 9) après 22:25.
 - « Utiliser un autre compte » n'efface les envois qu'à la connexion d'un **autre** compte : le message le dit ainsi.
 - Non testé ici : la fin de l'animation sur iOS (`onDismiss`), que Jest ne joue pas. Même mécanisme qu'avant pour les menus.
 
-**Lot 8** (19:21 – 19:28) ✅
+**Lot 8** (19:21 – 19:26) ✅
 - De 1 010 à 493 lignes (973 au départ, plus ce que les lots 4 à 7 y avaient ajouté). Le reste est dans `src/browser/`.
 - Les tests d'écran passent sans avoir été touchés. La relecture a comparé l'ancien écran au nouveau : un seul écart, sans effet visible,
   corrigé.
 
+**Lot 9** (19:26 – 19:33) ✅
+- README et audits accordés avec le code, affirmation par affirmation. Les bundles iOS et Android se construisent (`expo export`).
+- La CI du dernier push de code (`831ef20`, lot 8) est verte, APK construit. Celles des lots 5 et 7 ont été annulées par le push suivant, les autres sont vertes.
+
 ## Bilan
 
-_Rempli à la fin : ce qui est fait, ce qui reste, les choix faits seul, les questions, les remarques pour la phase suivante, l'état
-des lieux du dépôt._
+### Fait
+
+Les neuf lots, en une heure environ. De 134 tests à **393** : 272 avec Node, 121 sur les écrans.
+
+| Lot | Commit | Ce qui change pour l'utilisateur |
+| --- | --- | --- |
+| 1 | `d735100` | « Déplacer » refuse le dossier du fichier et un nom déjà pris |
+| 2 | `ff6a914` | (tests d'écran) |
+| 3 | `e018aa3` | Plus de retour à l'écran de connexion quand le jeton expire |
+| 4 | `db2d2eb` | La file d'envois survit à une app tuée ; un serveur endormi ne l'arrête plus |
+| 5 | `13aa11c` | Un téléchargement se suit et s'annule |
+| 6 | `a2fc771` | La fin d'une synchronisation est annoncée |
+| 7 | `c3da956` | Plus rien ne dépasse de l'écran verrouillé, qui demande confirmation |
+| 8 | `831ef20` | (`BrowserScreen.tsx` : 493 lignes) |
+
+**CI** : La CI du dernier push de code (`831ef20`, lot 8) est verte, APK construit. Celles des lots 5 et 7 ont été annulées par le push suivant, les autres sont vertes.
+
+### Reste
+
+Rien des lots. Tout ce qui précède est vérifié par des tests, **rien ne l'est encore sur un téléphone ni sur le vrai serveur** : voir
+« À tester par toi », plus haut, et les deux essais ajoutés ci-dessous.
+
+- **iPhone** : fermer un menu, en ouvrir un autre, puis « Supprimer » et répondre à la question. Depuis le lot 7, toutes les feuilles
+  attendent le signal de fin de fermeture d'iOS (`onDismiss`) : s'il ne venait pas, plus aucune ne s'ouvrirait. Avant, seule l'action
+  choisie aurait été perdue.
+- **Vrai serveur** : la fin d'une synchronisation. Le fichier `_sgbdb/finished.<identifiant>` vient du client de référence et n'a jamais
+  été observé.
+
+### Choix faits seul
+
+Le détail est au journal. Les plus discutables :
+
+- une réponse illisible sur la fin d'une synchronisation vaut « pas encore finie », alors que le client de référence y voit un échec ;
+- le suivi d'une synchronisation ne renouvelle pas la session, pour ne jamais risquer de réveiller le serveur ;
+- une question qui arrive pendant le verrouillage attend le déverrouillage, au lieu d'être refusée ;
+- après une session perdue, un fichier choisi juste avant reste en file ; après une déconnexion, il est jeté.
+
+### Questions
+
+Aucune qui bloque.
+
+### Remarques pour la phase suivante
+
+- **Reprise d'un envoi** (code d'avant cette phase, vu en relisant) : après une coupure, l'app devait essayer 5 fois. Mais si le réseau
+  est encore coupé quand elle demande au serveur où il en est (`HEAD`), l'envoi échoue dès le premier essai. Rien n'est perdu (il repart
+  au retour dans l'app), mais une coupure de quelques secondes suffit. Correction courte, dans `uploadFile()`.
+- `src/agoo.ts` (1 071 lignes) est maintenant le plus gros fichier.
+- Le message « Lien invalide » du formulaire de connexion ne peut pas s'afficher.
+- Suivi d'une synchronisation : une lecture de plus de 30 s suivie d'un aller-retour hors de l'app en lance une seconde. Sans effet.
+
+### État des lieux du dépôt
+
+- `master`, une seule branche, poussée. Aucune dépendance **de l'app** ajoutée ; six outils de développement (Jest et sa suite).
+- `npm audit --omit=dev` : 11 vulnérabilités modérées, contre 3 avant, comme annoncé au lot 2. Rien de cela n'entre dans l'app.
+- Audits du 07/12 : il reste la copie des morceaux d'envoi, le service `dataSync` et la sauvegarde iCloud, plus les décisions du
+  propriétaire du dépôt. Aucune n'a été prise ici.
 
 ## Annexe : la configuration de test du lot 2
 
