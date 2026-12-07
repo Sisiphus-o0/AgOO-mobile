@@ -14,7 +14,7 @@ export function fileState(item: ResourceItem): FileState {
   return 'online';
 }
 
-const EXTENSION_ICONS: Array<[RegExp, IconName]> = [
+const EXTENSION_ICONS: [RegExp, IconName][] = [
   [/\.(jpe?g|png|gif|heic|heif|webp|bmp|tiff?|svg)$/i, 'image-outline'],
   [/\.(mp4|mov|m4v|avi|mkv|webm)$/i, 'film-outline'],
   [/\.(mp3|m4a|aac|wav|flac|ogg|opus)$/i, 'musical-notes-outline'],
@@ -62,7 +62,9 @@ export function StatePill({ state }: { state: FileState }) {
   if (state !== 'archived' && state !== 'recalling') return null;
   const archived = state === 'archived';
   return (
-    <View style={[styles.pill, { backgroundColor: archived ? colors.archivedTint : colors.amberTint }]}>
+    <View
+      style={[styles.pill, { backgroundColor: archived ? colors.archivedTint : colors.amberTint }]}
+    >
       <Text style={[styles.pillText, { color: archived ? colors.archived : colors.amber }]}>
         {archived ? 'Archivé' : 'Rappel en cours'}
       </Text>
@@ -89,7 +91,13 @@ type Props = {
   compact?: boolean;
 };
 
-export default function FileRow({ item, onPress, busy = false, disabled = false, compact = false }: Props) {
+export default function FileRow({
+  item,
+  onPress,
+  busy = false,
+  disabled = false,
+  compact = false,
+}: Props) {
   const { colors, type } = useTheme();
   const styles = useStyles();
   const state = fileState(item);

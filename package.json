@@ -23,6 +23,11 @@
   "devDependencies": {
     "@types/node": "^22.20.7",
     "@types/react": "~19.2.2",
+    "eslint": "^9.39.5",
+    "eslint-config-expo": "~57.0.2",
+    "eslint-config-prettier": "^10.1.9",
+    "eslint-plugin-prettier": "^5.5.7",
+    "prettier": "^3.10.2",
     "typescript": "~6.0.3"
   },
   "scripts": {
@@ -31,7 +36,9 @@
     "ios": "expo start --ios",
     "typecheck": "tsc --noEmit && tsc --noEmit -p test",
     "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test --test-reporter=spec test/*.test.ts",
-    "test:client": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test --test-reporter=spec test/agoo.test.ts"
+    "test:client": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test --test-reporter=spec test/agoo.test.ts",
+    "lint": "eslint . --max-warnings 0",
+    "lint:fix": "eslint . --fix"
   },
   "private": true
 }

@@ -36,7 +36,7 @@ function tick(): Promise<void> {
 // termine en erreur « annulé » si son signal se déclenche.
 function fakeClient() {
   const calls: UploadCall[] = [];
-  const pending: Array<ReturnType<typeof deferred>> = [];
+  const pending: ReturnType<typeof deferred>[] = [];
   const client = {
     async uploadFile(remotePath: string, localUri: string, opts: UploadOptions = {}) {
       calls.push({ remotePath, localUri, opts });
@@ -112,7 +112,13 @@ function setup(opts: { initial?: UploadEntry[]; failLoad?: boolean } = {}) {
   const files = fakeFiles();
   const notifier = fakeNotifier();
   let n = 0;
-  const queue = new TransferQueue({ store, files, notifier, newId: () => `id${++n}`, now: () => 1000 });
+  const queue = new TransferQueue({
+    store,
+    files,
+    notifier,
+    newId: () => `id${++n}`,
+    now: () => 1000,
+  });
   return { queue, store, files, notifier };
 }
 
@@ -284,6 +290,19 @@ describe("file d'envois", () => {
     assert.equal(server.calls.length, 2);
   });
 
+  it('erreur système : son texte (chemins...) n’est ni affiché ni enregistré', async () => {
+    const { queue, store } = setup();
+    const server = fakeClient();
+    queue.setClient(server.client, ACCOUNT);
+    add(queue, 'a.pdf');
+    await tick();
+    await server.fail(new Error('EACCES: /data/user/0/io.github.agoo/files/agoo-uploads/1'));
+    const [a] = queue.getSnapshot().entries;
+    assert.equal(a.state, 'failed');
+    assert.equal(a.error, "L'envoi a échoué.");
+    assert.ok(!JSON.stringify(store.saved).includes('/data/'));
+  });
+
   it('session expirée : l’envoi attend la reconnexion, puis reprend', async () => {
     const { queue } = setup();
     const server = fakeClient();
@@ -339,7 +358,9 @@ describe("file d'envois", () => {
 
   it('déconnexion : tout est abandonné ; un autre compte : ses envois sont oubliés', async () => {
     const { queue, files } = setup({
-      initial: [entry({ id: 'bob1', account: 'https://agoo.example.com|bob', localUri: 'file:///x/bob1' })],
+      initial: [
+        entry({ id: 'bob1', account: 'https://agoo.example.com|bob', localUri: 'file:///x/bob1' }),
+      ],
     });
     const server = fakeClient();
     queue.setClient(server.client, ACCOUNT);
@@ -391,7 +412,11 @@ describe("file d'envois", () => {
       'update:Envoi de a.pdf|25 % · 1 autre en attente',
     ]);
     await server.finish();
-    assert.equal(notifier.events.at(-1), 'update:Envoi de b.pdf|', "pas d'arrêt entre deux fichiers");
+    assert.equal(
+      notifier.events.at(-1),
+      'update:Envoi de b.pdf|',
+      "pas d'arrêt entre deux fichiers"
+    );
     await server.finish();
     assert.equal(notifier.events.at(-1), 'stop');
   });

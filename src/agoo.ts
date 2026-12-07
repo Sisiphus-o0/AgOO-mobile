@@ -33,12 +33,35 @@ export type ResourceItem = {
   unarchiveAsked: boolean;
 };
 
+// Espace de stockage du compte (GET api/usage), en octets. D'après le
+// client Python de référence :
+//  - total / used : le cache du serveur, espace temporaire où arrivent
+//    les envois avant d'être archivés ;
+//  - totalArch / usedArch : le disque d'archive (SSD). Absents si le
+//    serveur ne les donne pas.
 export type Usage = {
   total: number;
   used: number;
-  totalArch: number;
-  usedArch: number;
+  totalArch?: number;
+  usedArch?: number;
 };
+
+function isByteCount(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0;
+}
+
+// Réponse de api/usage vérifiée : total et used sont obligatoires, les
+// valeurs de l'archive seulement si elles sont toutes les deux valables.
+export function parseUsage(data: unknown): Usage | null {
+  const d = data as Record<string, unknown> | null;
+  if (!d || typeof d !== 'object' || !isByteCount(d.total) || !isByteCount(d.used)) return null;
+  const usage: Usage = { total: d.total, used: d.used };
+  if (isByteCount(d.totalArch) && isByteCount(d.usedArch)) {
+    usage.totalArch = d.totalArch;
+    usage.usedArch = d.usedArch;
+  }
+  return usage;
+}
 
 // Fichier présent sur l'appareil (seul l'URI file:// intéresse l'UI).
 export type LocalFile = { uri: string };
@@ -75,11 +98,7 @@ export interface FileTransfer {
   ): Promise<ChunkResult>;
   // Télécharge `url` dans le cache de l'app sous le nom `fileName`
   // (assaini par l'implémentation, voir safeLocalFileName).
-  download(
-    url: string,
-    fileName: string,
-    headers: Record<string, string>
-  ): Promise<DownloadResult>;
+  download(url: string, fileName: string, headers: Record<string, string>): Promise<DownloadResult>;
 }
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
@@ -114,12 +133,17 @@ export type UploadOptions = {
   signal?: AbortSignal;
 };
 
+// Chemin distant encodé segment par segment. « . » et « .. » sont
+// refusés : encodeURIComponent les laisse tels quels, et un analyseur
+// d'URL les interprète (même écrits %2E%2E), ce qui ferait sortir la
+// requête de l'espace de l'utilisateur. Aucun fichier ne peut porter ces
+// noms : seul un chemin forgé est concerné.
 function encodePath(path: string): string {
-  return path
-    .split('/')
-    .filter(Boolean)
-    .map(encodeURIComponent)
-    .join('/');
+  const segments = path.split('/').filter(Boolean);
+  if (segments.some((s) => s === '.' || s === '..')) {
+    throw new AgooError(`Chemin invalide : ${path}`);
+  }
+  return segments.map(encodeURIComponent).join('/');
 }
 
 function delay(ms: number, signal?: AbortSignal): Promise<void> {
@@ -147,6 +171,9 @@ export class AgooError extends Error {
   // un.
   conflict?: boolean;
 
+  // Le message est destiné à l'utilisateur : ni URL (le lien personnel
+  // identifie son espace) ni texte d'erreur système. L'erreur d'origine,
+  // s'il y en a une, est gardée dans `cause` pour le débogage.
   constructor(
     message: string,
     opts: {
@@ -155,6 +182,7 @@ export class AgooError extends Error {
       network?: boolean;
       cancelled?: boolean;
       conflict?: boolean;
+      cause?: unknown;
     } = {}
   ) {
     super(message);
@@ -164,7 +192,18 @@ export class AgooError extends Error {
     this.network = opts.network;
     this.cancelled = opts.cancelled;
     this.conflict = opts.conflict;
+    if (opts.cause !== undefined) this.cause = opts.cause;
   }
+}
+
+export const UNEXPECTED_ERROR_MESSAGE = 'Une erreur inattendue est survenue.';
+
+// Message à montrer pour une erreur quelconque. Celui d'une AgooError est
+// rédigé pour l'utilisateur ; le texte d'une autre erreur (module natif,
+// système) peut contenir des chemins de fichiers ou des détails techniques
+// en anglais : il est remplacé par `fallback`.
+export function userMessage(e: unknown, fallback: string = UNEXPECTED_ERROR_MESSAGE): string {
+  return e instanceof AgooError ? e.message : fallback;
 }
 
 export function isCancelledError(e: unknown): boolean {
@@ -191,7 +230,69 @@ export function isSessionExpiredError(e: unknown): boolean {
 
 export const SESSION_EXPIRED_MESSAGE = 'Session expirée, merci de te reconnecter.';
 export const RELOGIN_FAILED_MESSAGE =
-  "Le serveur était en veille : il a été réveillé mais la reconnexion automatique a échoué. Vérifie tes identifiants puis reconnecte-toi.";
+  'Le serveur était en veille : il a été réveillé mais la reconnexion automatique a échoué. Vérifie tes identifiants puis reconnecte-toi.';
+export const BAD_CREDENTIALS_MESSAGE = 'Identifiant ou mot de passe incorrect.';
+export const NETWORK_MESSAGE = 'Connexion au serveur impossible. Vérifie ta connexion internet.';
+export const TIMEOUT_MESSAGE =
+  "Le serveur ne répond pas : délai d'attente dépassé. Réessaie plus tard.";
+export const WAKE_FAILED_MESSAGE =
+  'Le serveur est en veille et son réveil a échoué. Réessaie dans quelques minutes.';
+export const UNAVAILABLE_MESSAGE =
+  'Le serveur reste indisponible après plusieurs tentatives. Réessaie dans quelques minutes.';
+export const REDIRECT_REFUSED_MESSAGE =
+  'Le serveur a renvoyé vers une autre adresse : demande bloquée par sécurité.';
+const TOO_MANY_REDIRECTS_MESSAGE =
+  'Le serveur renvoie la demande en boucle (trop de redirections).';
+const BAD_LOGIN_RESPONSE_MESSAGE = 'Réponse inattendue du serveur à la connexion.';
+const UNREADABLE_RESPONSE_MESSAGE = 'Réponse illisible du serveur (JSON invalide).';
+
+// Message d'une réponse HTTP d'erreur. Le code reste affiché : il aide à
+// comprendre le problème sans rien révéler.
+export function httpErrorMessage(status: number, isLogin = false): string {
+  // File Browser, sur lequel repose agOO, répond 403 à un mauvais mot de
+  // passe.
+  if (isLogin && (status === 401 || status === 403)) return BAD_CREDENTIALS_MESSAGE;
+  if (status === 403) return 'Accès refusé par le serveur (HTTP 403).';
+  if (status === 404) return 'Élément introuvable sur le serveur (HTTP 404).';
+  if (status === 413) return 'Fichier trop volumineux pour le serveur (HTTP 413).';
+  if (status === 429) return 'Trop de demandes : réessaie dans quelques minutes (HTTP 429).';
+  if (status >= 500) return `Erreur du serveur (HTTP ${status}). Réessaie plus tard.`;
+  return `Demande refusée par le serveur (HTTP ${status}).`;
+}
+
+// Redirections suivies au plus, et codes de redirection (fetch).
+const MAX_REDIRECTS = 5;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+type PlainRequest = {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body?: BodyInit;
+};
+
+// Requête à envoyer après une redirection, selon les règles de fetch :
+// 303 (et 301/302 après un POST) -> GET sans corps ; 307/308 -> même
+// méthode, même corps.
+function redirectedRequest(req: PlainRequest, status: number, url: string): PlainRequest {
+  const toGet =
+    (status === 303 && req.method !== 'GET' && req.method !== 'HEAD') ||
+    ((status === 301 || status === 302) && req.method === 'POST');
+  if (!toGet) return { ...req, url };
+  const headers = Object.fromEntries(
+    Object.entries(req.headers).filter(([k]) => k.toLowerCase() !== 'content-type')
+  );
+  return { method: 'GET', url, headers };
+}
+
+// Jeton de connexion plausible : un jeton HTTP « token68 » (RFC 7235 :
+// lettres, chiffres, - . _ ~ + /, puis des = éventuels), ce qui couvre
+// les JWT de File Browser, et d'une longueur raisonnable. Une page HTML
+// (portail d'un Wi-Fi public, page d'erreur d'un intermédiaire) n'en est
+// pas un.
+function isPlausibleToken(token: string): boolean {
+  return token.length <= 8192 && /^[A-Za-z0-9\-._~+/]+=*$/.test(token);
+}
 
 const REQUEST_TIMEOUT_MS = 60_000;
 const WAKE_WAIT_MS = 5_000;
@@ -212,6 +313,7 @@ export interface AgooApi {
   requestUnarchive(path: string): Promise<void>;
   moveFile(sourcePath: string, destinationFolder: string): Promise<void>;
   synchronize(): Promise<void>;
+  getUsage(): Promise<Usage>;
   // La taille déclarée au serveur est toujours celle du fichier local.
   uploadFile(remotePath: string, localUri: string, opts?: UploadOptions): Promise<void>;
   downloadFile(path: string, fileName: string): Promise<LocalFile>;
@@ -225,6 +327,9 @@ type Attempt<T> = { status: number; value: T };
 export class AgooClient implements AgooApi {
   private token: string | null = null;
   private readonly cfg: AgooConfig;
+  // Origine du serveur (https://hôte[:port]) : les requêtes qui portent
+  // le mot de passe ou le jeton n'en sortent jamais.
+  private readonly origin: string;
   private readonly transfer: FileTransfer;
   private readonly onSessionExpired?: (message: string) => void;
   private readonly fetchImpl: FetchLike;
@@ -234,9 +339,16 @@ export class AgooClient implements AgooApi {
   private readonly uploadRetryDelaysMs: number[];
 
   constructor(cfg: AgooConfig, opts: AgooClientOptions) {
-    if (!cfg.baseUrl.startsWith('https://')) {
-      throw new AgooError('baseUrl doit commencer par https://');
+    let base: URL | null = null;
+    try {
+      base = new URL(cfg.baseUrl);
+    } catch {
+      // traité ci-dessous
     }
+    if (!base || base.protocol !== 'https:') {
+      throw new AgooError('Le lien du serveur doit commencer par https://');
+    }
+    this.origin = base.origin;
     this.cfg = cfg;
     this.transfer = opts.transfer;
     this.onSessionExpired = opts.onSessionExpired;
@@ -255,18 +367,74 @@ export class AgooClient implements AgooApi {
     return this.cfg.startUrl ?? `${this.cfg.baseUrl.replace(/\/+$/, '')}/cgi-bin/start-fb.cgi`;
   }
 
+  private isSameOrigin(url: string): boolean {
+    try {
+      return new URL(url).origin === this.origin;
+    } catch {
+      return false;
+    }
+  }
+
   // Requête fetch avec délai global (requêtes d'API courtes uniquement :
-  // les transferts de fichiers passent par FileTransfer).
+  // les transferts de fichiers passent par FileTransfer). Un délai
+  // dépassé devient une AgooError réseau.
+  //
+  // Redirections : suivies seulement vers la même origine (même serveur,
+  // en https). Ces requêtes portent le mot de passe (connexion) ou le
+  // jeton (X-Auth) : en suivant une redirection vers un autre serveur, la
+  // plateforme les lui transmettrait (OkHttp, sur Android, ne retire que
+  // l'en-tête Authorization). D'où redirect: 'manual' (pris en charge par
+  // expo/fetch, le fetch de l'app) et le suivi fait ici.
+  // followAnyRedirect : pour le réveil du serveur, qui ne porte ni l'un
+  // ni l'autre.
   private async rawFetch(
     method: string,
     url: string,
     headers: Record<string, string>,
-    body?: BodyInit
+    body?: BodyInit,
+    followAnyRedirect = false
   ): Promise<Response> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);
+    const { signal } = controller;
     try {
-      return await this.fetchImpl(url, { method, headers, body, signal: controller.signal });
+      if (followAnyRedirect) {
+        return await this.fetchImpl(url, { method, headers, body, signal });
+      }
+      let req: PlainRequest = { method, url, headers, body };
+      for (let redirects = 0; ; redirects++) {
+        const res = await this.fetchImpl(req.url, {
+          method: req.method,
+          headers: req.headers,
+          body: req.body,
+          signal,
+          redirect: 'manual',
+        });
+        // Réponse venue d'ailleurs (redirection suivie malgré 'manual') :
+        // inutilisable.
+        if (res.url && !this.isSameOrigin(res.url)) {
+          throw new AgooError(REDIRECT_REFUSED_MESSAGE, { status: res.status });
+        }
+        const location = REDIRECT_STATUSES.has(res.status) ? res.headers.get('Location') : null;
+        if (!location) return res;
+        let next: string | null = null;
+        try {
+          next = new URL(location, req.url).href;
+        } catch {
+          // Location illisible : refusée ci-dessous
+        }
+        if (!next || !this.isSameOrigin(next)) {
+          throw new AgooError(REDIRECT_REFUSED_MESSAGE, { status: res.status });
+        }
+        if (redirects >= MAX_REDIRECTS) {
+          throw new AgooError(TOO_MANY_REDIRECTS_MESSAGE, { status: res.status });
+        }
+        req = redirectedRequest(req, res.status, next);
+      }
+    } catch (e) {
+      if (e instanceof AgooError) throw e;
+      if (signal.aborted) throw new AgooError(TIMEOUT_MESSAGE, { network: true, cause: e });
+      throw e;
     } finally {
       clearTimeout(timer);
     }
@@ -275,9 +443,13 @@ export class AgooClient implements AgooApi {
   // Tente de réveiller une instance agOO arrêtée (les 502 en sont le signe).
   private async wakeInstance(): Promise<boolean> {
     try {
-      const res = await this.rawFetch('GET', this.startUrl(), {
-        Referer: `${this.rootUrl()}/`,
-      });
+      const res = await this.rawFetch(
+        'GET',
+        this.startUrl(),
+        { Referer: `${this.rootUrl()}/` },
+        undefined,
+        true
+      );
       return res.ok;
     } catch {
       return false;
@@ -312,10 +484,7 @@ export class AgooClient implements AgooApi {
         if (opts.signal?.aborted) {
           throw new AgooError('Envoi annulé', { cancelled: true });
         }
-        if (e?.name === 'AbortError') {
-          throw new AgooError(`${url} : délai d'attente dépassé`, { network: true });
-        }
-        throw new AgooError(`${url} : connexion impossible (${e?.message ?? e})`, { network: true });
+        throw new AgooError(NETWORK_MESSAGE, { network: true, cause: e });
       }
 
       const { status } = result;
@@ -327,12 +496,7 @@ export class AgooClient implements AgooApi {
 
       if (status === 502 && attempt < MAX_ATTEMPTS) {
         const woke = await this.wakeInstance();
-        if (!woke) {
-          throw new AgooError(
-            `${url} : le serveur ne répond pas (HTTP 502) et son réveil a échoué`,
-            { status: 502 }
-          );
-        }
+        if (!woke) throw new AgooError(WAKE_FAILED_MESSAGE, { status: 502 });
         await delay(this.wakeWaitMs);
         if (!opts.isLogin) {
           // L'instance a redémarré : l'ancien jeton n'est plus valable.
@@ -348,12 +512,10 @@ export class AgooClient implements AgooApi {
         continue;
       }
 
-      throw new AgooError(`${url} : échec HTTP ${status}`, { status });
+      throw new AgooError(httpErrorMessage(status, opts.isLogin), { status });
     }
 
-    throw new AgooError(`${url} : échec après ${MAX_ATTEMPTS} tentatives (serveur indisponible)`, {
-      status: 502,
-    });
+    throw new AgooError(UNAVAILABLE_MESSAGE, { status: 502 });
   }
 
   // Requête d'API classique (fetch).
@@ -375,16 +537,16 @@ export class AgooClient implements AgooApi {
 
   // Lecture du corps JSON : une réponse illisible devient une AgooError
   // claire au lieu d'une SyntaxError brute.
-  private async readJson<T>(res: Response, what: string): Promise<T> {
+  private async readJson<T>(res: Response): Promise<T> {
     try {
       return (await res.json()) as T;
-    } catch {
-      throw new AgooError(`${what} : réponse illisible du serveur (JSON invalide)`);
+    } catch (e) {
+      throw new AgooError(UNREADABLE_RESPONSE_MESSAGE, { cause: e });
     }
   }
 
   private ensureAuth(): void {
-    if (!this.token) throw new AgooError('Non connecté : appelle login() avant.');
+    if (!this.token) throw new AgooError('Non connecté : reconnecte-toi.');
   }
 
   isLoggedIn(): boolean {
@@ -402,9 +564,7 @@ export class AgooClient implements AgooApi {
       isLogin: true,
     });
     const token = (await res.text()).trim();
-    if (!token) {
-      throw new AgooError('Connexion réussie mais le serveur a renvoyé un jeton vide');
-    }
+    if (!isPlausibleToken(token)) throw new AgooError(BAD_LOGIN_RESPONSE_MESSAGE);
     this.token = token;
   }
 
@@ -416,7 +576,7 @@ export class AgooClient implements AgooApi {
     this.ensureAuth();
     const endpoint = path ? `api/resources/${encodePath(path)}/` : 'api/resources/';
     const res = await this.request('GET', endpoint);
-    const data = await this.readJson<any>(res, `/${path}`);
+    const data = await this.readJson<any>(res);
     if (Array.isArray(data)) return data;
     return data?.items ?? [];
   }
@@ -424,7 +584,9 @@ export class AgooClient implements AgooApi {
   async getUsage(): Promise<Usage> {
     this.ensureAuth();
     const res = await this.request('GET', 'api/usage');
-    return this.readJson<Usage>(res, 'api/usage');
+    const usage = parseUsage(await this.readJson<unknown>(res));
+    if (!usage) throw new AgooError("Réponse inattendue du serveur pour l'espace de stockage.");
+    return usage;
   }
 
   // Métadonnées d'un fichier, ou null s'il n'existe pas (404).
@@ -439,7 +601,7 @@ export class AgooClient implements AgooApi {
     }
     // Hors du try ci-dessus et attendu : une erreur de lecture du JSON est
     // bien rattrapée (et convertie en AgooError) au lieu de s'échapper.
-    return this.readJson<ResourceItem>(res, `/${path}`);
+    return this.readJson<ResourceItem>(res);
   }
 
   // URL brute d'un fichier (téléchargement, avec le header X-Auth).
@@ -552,8 +714,8 @@ export class AgooClient implements AgooApi {
     let size: number;
     try {
       size = await this.transfer.fileSize(localUri);
-    } catch (e: any) {
-      throw new AgooError(`Fichier local illisible (${e?.message ?? e})`);
+    } catch (e) {
+      throw new AgooError('Fichier local introuvable ou illisible.', { cause: e });
     }
 
     const checkCancelled = () => {
@@ -670,7 +832,13 @@ export class AgooClient implements AgooApi {
       const reached = headerNumber(res.headers.get('Upload-Offset'));
       const length = headerNumber(res.headers.get('Upload-Length')) ?? size;
       // Un envoi d'une autre taille à ce chemin n'est pas le nôtre.
-      if (reached !== null && Number.isInteger(reached) && reached >= 0 && reached <= size && length === size) {
+      if (
+        reached !== null &&
+        Number.isInteger(reached) &&
+        reached >= 0 &&
+        reached <= size &&
+        length === size
+      ) {
         return reached === size ? 'complete' : reached;
       }
     } catch (e) {
@@ -763,5 +931,6 @@ export function formatBytes(n: number): string {
     v /= 1024;
     i += 1;
   }
-  return `${v.toFixed(v >= 10 || i === 0 ? 0 : 1)} ${units[i]}`;
+  // Virgule décimale, à la française : « 7,4 Go ».
+  return `${v.toFixed(v >= 10 || i === 0 ? 0 : 1).replace('.', ',')} ${units[i]}`;
 }

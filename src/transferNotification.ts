@@ -15,7 +15,9 @@ type NativeTransferNotification = {
 };
 
 const native =
-  Platform.OS === 'android' ? requireOptionalNativeModule<NativeTransferNotification>('TransferNotification') : null;
+  Platform.OS === 'android'
+    ? requireOptionalNativeModule<NativeTransferNotification>('TransferNotification')
+    : null;
 
 export type TransferNotificationInfo = {
   title: string;
@@ -31,6 +33,17 @@ export type TransferNotificationInfo = {
 const owners = new Map<string, TransferNotificationInfo>();
 let shown = false;
 let lastUpdate = 0;
+// Mode discret (verrouillage de l'app activé) : pas de nom de fichier
+// dans la notification. Elle peut s'afficher sur l'écran verrouillé du
+// téléphone, avec tout son contenu si c'est le réglage du système ; or
+// l'utilisateur qui verrouille l'app veut que ses fichiers restent privés
+// (l'app masque déjà son contenu dans le sélecteur d'apps).
+let discreet = false;
+
+const DISCREET_TITLES: Record<TransferNotificationInfo['kind'], string> = {
+  upload: 'Envoi en cours',
+  download: 'Téléchargement en cours',
+};
 let pending: ReturnType<typeof setTimeout> | null = null;
 // Android limite le rythme des mises à jour d'une notification.
 const MIN_UPDATE_INTERVAL_MS = 1000;
@@ -45,8 +58,11 @@ function render(): void {
       shown = false;
       return;
     }
-    const progress = info.progress === null ? -1 : Math.round(Math.min(1, Math.max(0, info.progress)) * 100);
-    native.show(info.title, info.text, progress, info.kind);
+    const progress =
+      info.progress === null ? -1 : Math.round(Math.min(1, Math.max(0, info.progress)) * 100);
+    // Le texte (avancement, nombre en attente) ne contient aucun nom.
+    const title = discreet ? DISCREET_TITLES[info.kind] : info.title;
+    native.show(title, info.text, progress, info.kind);
     shown = true;
     lastUpdate = Date.now();
   } catch {
@@ -54,7 +70,10 @@ function render(): void {
   }
 }
 
-export function setTransferNotification(owner: string, info: TransferNotificationInfo | null): void {
+export function setTransferNotification(
+  owner: string,
+  info: TransferNotificationInfo | null
+): void {
   if (!native) return;
   if (info) owners.set(owner, info);
   else owners.delete(owner);
@@ -65,6 +84,17 @@ export function setTransferNotification(owner: string, info: TransferNotificatio
     render();
   } else if (!pending) {
     pending = setTimeout(render, Math.max(0, MIN_UPDATE_INTERVAL_MS - (Date.now() - lastUpdate)));
+  }
+}
+
+// Active ou non le mode discret ; la notification affichée est mise à
+// jour aussitôt.
+export function setTransferNotificationDiscreet(value: boolean): void {
+  if (discreet === value) return;
+  discreet = value;
+  if (shown) {
+    if (pending) clearTimeout(pending);
+    render();
   }
 }
 

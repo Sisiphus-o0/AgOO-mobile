@@ -4,7 +4,7 @@ import * as SystemUI from 'expo-system-ui';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, BackHandler, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import type { AgooApi, AgooClient, AgooConfig } from './src/agoo';
+import { userMessage, type AgooApi, type AgooClient, type AgooConfig } from './src/agoo';
 import { useAutoLock } from './src/autoLock';
 import { clearDownloads, clearTemporaryFiles, createAgooClient } from './src/files';
 import { MockAgooClient } from './src/mockClient';
@@ -17,9 +17,11 @@ import {
   isBiometricLockEnabled,
   loadConfig,
   saveConfig,
+  UnlockError,
   verifyBiometricUnlock,
 } from './src/storage';
 import { fontAssets, fonts, makeStyles, useTheme } from './src/theme';
+import { setTransferNotificationDiscreet } from './src/transferNotification';
 import { accountKey, DEMO_ACCOUNT, useUploadQueue } from './src/uploads';
 
 type Phase = 'checking' | 'locked' | 'connecting' | 'settings' | 'browser';
@@ -68,6 +70,12 @@ export default function App() {
     }
   );
 
+  // Verrouillage activé : la notification de transfert (Android) ne
+  // montre plus le nom des fichiers.
+  useEffect(() => {
+    setTransferNotificationDiscreet(lockEnabled);
+  }, [lockEnabled]);
+
   // Fond de la fenêtre native (visible pendant les transitions et derrière
   // les fenêtres modales) accordé au thème.
   useEffect(() => {
@@ -79,6 +87,8 @@ export default function App() {
     // (téléchargements déjà partagés, envois interrompus).
     clearTemporaryFiles();
     attemptAutoConnect();
+    // Une seule fois, au démarrage.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Bouton retour Android sur l'écran verrouillé : sans effet (il ne doit
@@ -114,10 +124,13 @@ export default function App() {
     try {
       // Peut déclencher un prompt biométrique (empreinte/visage).
       cfg = await loadConfig();
-    } catch (e: any) {
+    } catch {
       // Prompt annulé/échoué : on propose de réessayer plutôt que de
-      // perdre les identifiants enregistrés.
-      setLockError(e?.message ?? 'Authentification annulée ou échouée');
+      // perdre les identifiants enregistrés. Le texte de l'erreur native
+      // (technique, en anglais) n'est pas montré.
+      setLockError(
+        'Déverrouillage annulé ou impossible. Réessaie, ou reconnecte-toi avec « Utiliser un autre compte ».'
+      );
       setPhase('locked');
       return;
     }
@@ -138,7 +151,7 @@ export default function App() {
       setClient(newClient);
       setPhase('browser');
     } catch (e: any) {
-      setLoginMessage(e?.message ?? String(e));
+      setLoginMessage(userMessage(e, 'Connexion impossible.'));
       setPhase('settings');
     }
   }
@@ -200,8 +213,8 @@ export default function App() {
       await verifyBiometricUnlock();
       setSessionLocked(false);
       onActivity();
-    } catch (e: any) {
-      setUnlockError(e?.message ?? 'Déverrouillage annulé ou échoué');
+    } catch (e) {
+      setUnlockError(e instanceof UnlockError ? e.message : 'Déverrouillage annulé ou échoué.');
     } finally {
       setUnlocking(false);
     }
@@ -302,7 +315,13 @@ export default function App() {
 
 const useStyles = makeStyles(({ colors }) => ({
   root: { flex: 1, backgroundColor: colors.mist },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, backgroundColor: colors.mist },
+  center: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    backgroundColor: colors.mist,
+  },
   connecting: { fontFamily: fonts.medium, fontSize: 15, color: colors.muted },
   cover: { backgroundColor: colors.mist, alignItems: 'center', justifyContent: 'center' },
   coverMark: { fontFamily: fonts.semibold, fontSize: 44, letterSpacing: -1, color: colors.petrol },

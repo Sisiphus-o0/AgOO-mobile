@@ -3,6 +3,7 @@
 import { Directory, File, FileMode, Paths, UploadType } from 'expo-file-system';
 import {
   AgooClient,
+  AgooError,
   httpStatusFromDownloadError,
   safeLocalFileName,
   type AgooConfig,
@@ -104,11 +105,24 @@ function deleteQuietly(file: File): void {
 
 // En-tête de réponse, sans tenir compte de la casse (elle varie selon la
 // plateforme).
-function headerValue(headers: Record<string, string> | undefined, name: string): string | undefined {
+function headerValue(
+  headers: Record<string, string> | undefined,
+  name: string
+): string | undefined {
   if (!headers) return undefined;
   const wanted = name.toLowerCase();
   const key = Object.keys(headers).find((k) => k.toLowerCase() === wanted);
   return key === undefined ? undefined : headers[key];
+}
+
+// Taille d'un fichier local en octets, ou null s'il est illisible.
+export function localFileSize(uri: string): number | null {
+  try {
+    const file = new File(uri);
+    return file.exists ? file.size : null;
+  } catch {
+    return null;
+  }
 }
 
 // Supprime la copie temporaire d'un fichier choisi pour l'envoi. Ne
@@ -131,7 +145,7 @@ export function downloadDestination(fileName: string): File {
   const dir = downloadsDirectory();
   const destination = new File(dir, safeLocalFileName(fileName));
   if (stripTrailingSlashes(destination.parentDirectory.uri) !== stripTrailingSlashes(dir.uri)) {
-    throw new Error(`Nom de fichier refusé : ${fileName}`);
+    throw new AgooError(`Nom de fichier refusé : ${fileName}`);
   }
   return destination;
 }

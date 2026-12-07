@@ -7,13 +7,19 @@ import { describe, it } from 'node:test';
 import {
   AgooClient,
   AgooError,
+  BAD_CREDENTIALS_MESSAGE,
   httpStatusFromDownloadError,
   isCancelledError,
   isSessionExpiredError,
   isUploadConflictError,
+  NETWORK_MESSAGE,
+  REDIRECT_REFUSED_MESSAGE,
   RELOGIN_FAILED_MESSAGE,
   safeLocalFileName,
   SESSION_EXPIRED_MESSAGE,
+  TIMEOUT_MESSAGE,
+  UNEXPECTED_ERROR_MESSAGE,
+  userMessage,
   type FileTransfer,
 } from '../src/agoo.ts';
 
@@ -21,7 +27,13 @@ const BASE = 'https://agoo.example.com';
 const ROOT = `${BASE}/alice`;
 const WAKE_URL = `${BASE}/cgi-bin/start-fb.cgi`;
 
-type Call = { method: string; url: string; headers: Record<string, string>; body?: unknown };
+type Call = {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body?: unknown;
+  redirect?: RequestRedirect;
+};
 type Reply = Response | (() => Promise<Response>);
 type Handler = (call: Call, index: number) => Reply;
 
@@ -51,13 +63,13 @@ function setup(
   } = {}
 ) {
   const calls: Call[] = [];
-  const transferCalls: Array<{
+  const transferCalls: {
     kind: string;
     url: string;
     headers: Record<string, string>;
     offset?: number;
     length?: number;
-  }> = [];
+  }[] = [];
   const expired: string[] = [];
 
   const fetch = async (url: string, init: RequestInit): Promise<Response> => {
@@ -66,6 +78,7 @@ function setup(
       url,
       headers: { ...(init.headers as Record<string, string>) },
       body: init.body,
+      redirect: init.redirect,
     };
     calls.push(call);
     const reply = handler(call, calls.length - 1);
@@ -253,9 +266,12 @@ describe('stat() (point 15)', () => {
 
 describe('envoi', () => {
   it('Upload-Length = taille réelle du fichier local (point 4)', async () => {
-    const { client, calls, transferCalls } = setup(withLogin(() => text('', 201)), {
-      transfer: { fileSize: async () => 123_456 },
-    });
+    const { client, calls, transferCalls } = setup(
+      withLogin(() => text('', 201)),
+      {
+        transfer: { fileSize: async () => 123_456 },
+      }
+    );
     await client.login();
     await client.uploadFile('Docs/photo.png', 'file:///cache/DocumentPicker/photo.png');
     const post = calls[1];
@@ -274,16 +290,19 @@ describe('envoi', () => {
   });
 
   it('un envoi plus long que le délai des requêtes n’est pas coupé (point 2)', async () => {
-    const { client } = setup(withLogin(() => text('', 201)), {
-      requestTimeoutMs: 50,
-      transfer: {
-        fileSize: async () => 10,
-        upload: async () => {
-          await sleep(200); // 4x le délai des requêtes d'API
-          return { status: 204 };
+    const { client } = setup(
+      withLogin(() => text('', 201)),
+      {
+        requestTimeoutMs: 50,
+        transfer: {
+          fileSize: async () => 10,
+          upload: async () => {
+            await sleep(200); // 4x le délai des requêtes d'API
+            return { status: 204 };
+          },
         },
-      },
-    });
+      }
+    );
     await client.login();
     await client.uploadFile('gros.bin', 'file:///cache/gros.bin');
   });
@@ -302,9 +321,12 @@ describe('envoi', () => {
   });
 
   it('401 pendant l’envoi du contenu -> session expirée', async () => {
-    const { client, expired } = setup(withLogin(() => text('', 201)), {
-      transfer: { fileSize: async () => 1, upload: async () => ({ status: 401 }) },
-    });
+    const { client, expired } = setup(
+      withLogin(() => text('', 201)),
+      {
+        transfer: { fileSize: async () => 1, upload: async () => ({ status: 401 }) },
+      }
+    );
     await client.login();
     await assert.rejects(client.uploadFile('a.txt', 'file:///cache/a.txt'), (e) =>
       isSessionExpiredError(e)
@@ -323,7 +345,10 @@ function tusHead(offset: number, length: number): Response {
 
 // Réponse TUS à HEAD avec des en-têtes bruts (vides, par exemple).
 function tusHeadRaw(offset: string, length: string): Response {
-  return new Response(null, { status: 200, headers: { 'Upload-Offset': offset, 'Upload-Length': length } });
+  return new Response(null, {
+    status: 200,
+    headers: { 'Upload-Offset': offset, 'Upload-Length': length },
+  });
 }
 
 describe('envoi par morceaux avec reprise', () => {
@@ -333,10 +358,13 @@ describe('envoi par morceaux avec reprise', () => {
   it('découpe le fichier en morceaux envoyés à la suite (Upload-Offset)', async () => {
     const progress: number[] = [];
     let created = 0;
-    const { client, calls, transferCalls } = setup(withLogin(() => text('', 201)), {
-      uploadChunkSize: 10,
-      transfer: { fileSize: async () => 25 },
-    });
+    const { client, calls, transferCalls } = setup(
+      withLogin(() => text('', 201)),
+      {
+        uploadChunkSize: 10,
+        transfer: { fileSize: async () => 25 },
+      }
+    );
     await client.login();
     await client.uploadFile('Docs/video.mp4', 'file:///x', {
       onCreated: () => (created += 1),
@@ -356,18 +384,27 @@ describe('envoi par morceaux avec reprise', () => {
       ]
     );
     assert.equal(progress.at(-1), 25);
-    assert.ok(progress.every((v, i) => i === 0 || v >= progress[i - 1]), 'progression croissante');
+    assert.ok(
+      progress.every((v, i) => i === 0 || v >= progress[i - 1]),
+      'progression croissante'
+    );
   });
 
   it('suit la position renvoyée par le serveur', async () => {
-    const { client, transferCalls } = setup(withLogin(() => text('', 201)), {
-      uploadChunkSize: 10,
-      transfer: {
-        fileSize: async () => 20,
-        // Le serveur n'a gardé que 7 octets du premier morceau.
-        upload: async (_u, _f, o) => ({ status: 204, uploadOffset: o.offset === 0 ? 7 : o.offset + o.length }),
-      },
-    });
+    const { client, transferCalls } = setup(
+      withLogin(() => text('', 201)),
+      {
+        uploadChunkSize: 10,
+        transfer: {
+          fileSize: async () => 20,
+          // Le serveur n'a gardé que 7 octets du premier morceau.
+          upload: async (_u, _f, o) => ({
+            status: 204,
+            uploadOffset: o.offset === 0 ? 7 : o.offset + o.length,
+          }),
+        },
+      }
+    );
     await client.login();
     await client.uploadFile('Docs/video.mp4', 'file:///x');
     assert.deepEqual(
@@ -426,7 +463,9 @@ describe('envoi par morceaux avec reprise', () => {
     );
     await client.login();
     await client.uploadFile('Docs/video.mp4', 'file:///x');
-    const posts = calls.filter((c) => c.method === 'POST' && c.url.startsWith(TUS)).map((c) => c.url);
+    const posts = calls
+      .filter((c) => c.method === 'POST' && c.url.startsWith(TUS))
+      .map((c) => c.url);
     assert.deepEqual(posts, [`${TUS}?override=false`, `${TUS}?override=true`]);
     assert.deepEqual(
       transferCalls.map((t) => t.offset),
@@ -452,7 +491,8 @@ describe('envoi par morceaux avec reprise', () => {
     const { client, transferCalls } = setup(
       withLogin((call) => {
         if (call.method === 'HEAD') return text('', 404);
-        if (call.url === STAT) return json({ name: 'video.mp4', path: '/Docs/video.mp4', size: 25, isDir: false });
+        if (call.url === STAT)
+          return json({ name: 'video.mp4', path: '/Docs/video.mp4', size: 25, isDir: false });
         return text('', 500);
       }),
       { uploadChunkSize: 10, transfer: { fileSize: async () => 25 } }
@@ -471,7 +511,8 @@ describe('envoi par morceaux avec reprise', () => {
     const { client, calls, transferCalls } = setup(
       withLogin((call) => {
         if (call.method === 'HEAD') return tusHead(5, 999);
-        if (call.url === STAT) return json({ name: 'video.mp4', path: '/Docs/video.mp4', size: 5, isDir: false });
+        if (call.url === STAT)
+          return json({ name: 'video.mp4', path: '/Docs/video.mp4', size: 5, isDir: false });
         return text('', 201);
       }),
       { uploadChunkSize: 10, transfer: { fileSize: async () => 12 } }
@@ -493,7 +534,8 @@ describe('envoi par morceaux avec reprise', () => {
       const { client, calls, transferCalls } = setup(
         withLogin((call) => {
           if (call.method === 'HEAD') return head.clone();
-          if (call.url === STAT) return json({ name: 'video.mp4', path: '/Docs/video.mp4', size: 5, isDir: false });
+          if (call.url === STAT)
+            return json({ name: 'video.mp4', path: '/Docs/video.mp4', size: 5, isDir: false });
           return text('', 201);
         }),
         { uploadChunkSize: 10, transfer: { fileSize: async () => 12 } }
@@ -543,27 +585,33 @@ describe('envoi par morceaux avec reprise', () => {
       }
     );
     await client.login();
-    await assert.rejects(client.uploadFile('Docs/video.mp4', 'file:///x'), (e: any) => e.network === true);
+    await assert.rejects(
+      client.uploadFile('Docs/video.mp4', 'file:///x'),
+      (e: any) => e.network === true
+    );
     assert.equal(transferCalls.length, 3); // 1 essai + 2 nouvelles tentatives
   });
 
   it('annulation : arrête l’envoi avec une erreur « annulé »', async () => {
     const controller = new AbortController();
-    const { client, transferCalls } = setup(withLogin(() => text('', 201)), {
-      uploadChunkSize: 10,
-      transfer: {
-        fileSize: async () => 30,
-        upload: async (_u, _f, o) => {
-          if (o.offset === 10) {
-            controller.abort();
-            const err = new Error('aborted');
-            err.name = 'AbortError';
-            throw err;
-          }
-          return { status: 204 };
+    const { client, transferCalls } = setup(
+      withLogin(() => text('', 201)),
+      {
+        uploadChunkSize: 10,
+        transfer: {
+          fileSize: async () => 30,
+          upload: async (_u, _f, o) => {
+            if (o.offset === 10) {
+              controller.abort();
+              const err = new Error('aborted');
+              err.name = 'AbortError';
+              throw err;
+            }
+            return { status: 204 };
+          },
         },
-      },
-    });
+      }
+    );
     await client.login();
     await assert.rejects(
       client.uploadFile('Docs/video.mp4', 'file:///x', { signal: controller.signal }),
@@ -575,9 +623,12 @@ describe('envoi par morceaux avec reprise', () => {
 
 describe('téléchargement (point 5)', () => {
   it('401 -> session expirée, comme les autres requêtes', async () => {
-    const { client, expired } = setup(withLogin(() => text('', 500)), {
-      transfer: { download: async () => ({ status: 401 }) },
-    });
+    const { client, expired } = setup(
+      withLogin(() => text('', 500)),
+      {
+        transfer: { download: async () => ({ status: 401 }) },
+      }
+    );
     await client.login();
     await assert.rejects(client.downloadFile('a.txt', 'a.txt'), (e) => isSessionExpiredError(e));
     assert.deepEqual(expired, [SESSION_EXPIRED_MESSAGE]);
@@ -607,16 +658,25 @@ describe('téléchargement (point 5)', () => {
     assert.ok(calls.some((c) => c.url === WAKE_URL));
   });
 
-  it('erreur réseau -> message « connexion impossible »', async () => {
-    const { client } = setup(withLogin(() => text('', 500)), {
-      transfer: {
-        download: async () => {
-          throw new Error('The Internet connection appears to be offline.');
+  it('erreur réseau -> message « connexion impossible », sans le texte système', async () => {
+    const cause = new Error('The Internet connection appears to be offline.');
+    const { client } = setup(
+      withLogin(() => text('', 500)),
+      {
+        transfer: {
+          download: async () => {
+            throw cause;
+          },
         },
-      },
-    });
+      }
+    );
     await client.login();
-    await assert.rejects(client.downloadFile('a.txt', 'a.txt'), /connexion impossible/);
+    await assert.rejects(client.downloadFile('a.txt', 'a.txt'), (e: any) => {
+      assert.equal(e.message, NETWORK_MESSAGE);
+      assert.equal(e.network, true);
+      assert.equal(e.cause, cause); // gardé pour le débogage
+      return true;
+    });
   });
 
   it('extrait le code HTTP des erreurs d’expo-file-system', () => {
@@ -629,7 +689,10 @@ describe('téléchargement (point 5)', () => {
       httpStatusFromDownloadError('Unable to download a file: Unable to download a file: HTTP 404'),
       404
     );
-    assert.equal(httpStatusFromDownloadError('Unable to download a file: response has status: 401'), 401);
+    assert.equal(
+      httpStatusFromDownloadError('Unable to download a file: response has status: 401'),
+      401
+    );
     assert.equal(httpStatusFromDownloadError('Unable to download a file: timed out'), null);
     assert.equal(httpStatusFromDownloadError(undefined), null);
   });
@@ -677,6 +740,34 @@ describe('nom de fichier local (point 13)', () => {
   });
 });
 
+describe('espace de stockage', () => {
+  it('GET api/usage avec le jeton, réponse vérifiée', async () => {
+    const { client, calls } = setup(
+      withLogin(() => json({ total: 100, used: 40, totalArch: 1000, usedArch: 10 }))
+    );
+    await client.login();
+    assert.deepEqual(await client.getUsage(), {
+      total: 100,
+      used: 40,
+      totalArch: 1000,
+      usedArch: 10,
+    });
+    assert.equal(calls[1].method, 'GET');
+    assert.equal(calls[1].url, `${ROOT}/api/usage`);
+    assert.equal(calls[1].headers['X-Auth'], 'T1');
+  });
+
+  it('réponse inattendue : erreur claire', async () => {
+    const { client } = setup(withLogin(() => json({ quota: 'illimité' })));
+    await client.login();
+    await assert.rejects(client.getUsage(), (e: any) => {
+      assert.ok(e instanceof AgooError);
+      assert.match(e.message, /espace de stockage/);
+      return true;
+    });
+  });
+});
+
 describe('déplacement (point 11)', () => {
   it('garde la requête actuelle (action=copy, rename=true)', async () => {
     const { client, calls } = setup(withLogin(() => text('')));
@@ -687,6 +778,288 @@ describe('déplacement (point 11)', () => {
     assert.equal(
       call.url,
       `${ROOT}/api/resources/Docs/a%20b.txt?action=copy&override=true&rename=true&destination=/Archives/2025/a%20b.txt`
+    );
+  });
+});
+
+// Réponse de redirection (le faux fetch ne suit rien : c'est au client de
+// décider, comme avec redirect: 'manual').
+function redirect(location: string, status = 302): Response {
+  return new Response(null, { status, headers: { Location: location } });
+}
+
+describe('sécurité : messages d’erreur', () => {
+  // Le lien personnel (serveur + espace) ne doit apparaître dans aucun
+  // message montré à l'utilisateur.
+  function assertNoUrl(e: unknown) {
+    assert.ok(e instanceof AgooError);
+    assert.ok(!e.message.includes('agoo.example.com'), e.message);
+    assert.ok(!e.message.includes('alice'), e.message);
+    assert.ok(!e.message.includes('http'), e.message);
+    return true;
+  }
+
+  it('erreur HTTP : code affiché, sans URL', async () => {
+    const { client } = setup(withLogin(() => text('', 500)));
+    await client.login();
+    await assert.rejects(client.listResources('Docs'), (e: any) => {
+      assertNoUrl(e);
+      assert.match(e.message, /HTTP 500/);
+      assert.equal(e.status, 500);
+      return true;
+    });
+  });
+
+  it('réseau, délai dépassé, réveil raté, serveur indisponible : sans URL', async () => {
+    const offline = setup(
+      withLogin(() => {
+        throw new TypeError('Network request failed for https://agoo.example.com/alice');
+      })
+    );
+    await offline.client.login();
+    await assert.rejects(offline.client.listResources(''), (e: any) => {
+      assertNoUrl(e);
+      assert.equal(e.message, NETWORK_MESSAGE);
+      return true;
+    });
+
+    const slow = setup(
+      withLogin(() => async () => {
+        await sleep(200);
+        return json([]);
+      }),
+      { requestTimeoutMs: 50 }
+    );
+    await slow.client.login();
+    await assert.rejects(slow.client.listResources(''), (e: any) => {
+      assertNoUrl(e);
+      assert.equal(e.message, TIMEOUT_MESSAGE);
+      assert.equal(e.network, true);
+      return true;
+    });
+
+    const asleep = setup(withLogin((c) => (c.url === WAKE_URL ? text('', 500) : text('', 502))));
+    await asleep.client.login();
+    await assert.rejects(asleep.client.listResources(''), assertNoUrl);
+
+    const down = setup(withLogin((c) => (c.url === WAKE_URL ? text('ok') : text('', 502))));
+    await down.client.login();
+    await assert.rejects(down.client.listResources(''), assertNoUrl);
+  });
+
+  it('délai dépassé reconnu quelle que soit l’erreur levée par fetch (expo/fetch)', async () => {
+    // expo/fetch rejette avec une FetchError (name « Error »), pas une
+    // AbortError : le délai est reconnu au signal, pas au nom de l'erreur.
+    const { client } = setup(
+      withLogin(() => text('', 500)),
+      { requestTimeoutMs: 20 }
+    );
+    (client as any).fetchImpl = (url: string, init: RequestInit) =>
+      url.endsWith('/api/login')
+        ? Promise.resolve(text('T1'))
+        : new Promise((_r, reject) =>
+            init.signal?.addEventListener('abort', () =>
+              reject(new Error('fetch failed: The operation was aborted.'))
+            )
+          );
+    await client.login();
+    await assert.rejects(client.listResources(''), (e: any) => e.message === TIMEOUT_MESSAGE);
+  });
+
+  it('mauvais mot de passe (403 de File Browser) : message clair', async () => {
+    const { client } = setup(() => text('', 403));
+    await assert.rejects(client.login(), (e: any) => {
+      assert.equal(e.message, BAD_CREDENTIALS_MESSAGE);
+      return true;
+    });
+    assert.equal(client.isLoggedIn(), false);
+  });
+
+  it('fichier local illisible : sans le chemin local', async () => {
+    const { client } = setup(
+      withLogin(() => text('', 201)),
+      {
+        transfer: {
+          fileSize: async () => {
+            throw new Error('File not found: /data/user/0/io.github.agoo/files/agoo-uploads/x');
+          },
+        },
+      }
+    );
+    await client.login();
+    await assert.rejects(client.uploadFile('a.txt', 'file:///x'), (e: any) => {
+      assert.ok(!e.message.includes('/data/'), e.message);
+      return true;
+    });
+  });
+
+  it('userMessage : message d’une AgooError, sinon message générique', () => {
+    assert.equal(userMessage(new AgooError('Envoi annulé')), 'Envoi annulé');
+    assert.equal(
+      userMessage(new Error('ENOENT: /data/user/0/io.github.agoo/cache/x')),
+      UNEXPECTED_ERROR_MESSAGE
+    );
+    assert.equal(userMessage('texte', 'Échec.'), 'Échec.');
+  });
+});
+
+describe('sécurité : redirections', () => {
+  it('les requêtes demandent redirect: manual (suivi décidé par le client)', async () => {
+    const { client, calls } = setup(withLogin(() => json([])));
+    await client.login();
+    await client.listResources('');
+    assert.deepEqual(
+      calls.map((c) => c.redirect),
+      ['manual', 'manual']
+    );
+  });
+
+  it('connexion redirigée vers un autre serveur : refusée, mot de passe jamais envoyé', async () => {
+    const { client, calls } = setup((call) => {
+      if (call.url === `${ROOT}/api/login`) return redirect('https://evil.example.net/steal', 307);
+      return text('T-evil');
+    });
+    await assert.rejects(client.login(), (e: any) => e.message === REDIRECT_REFUSED_MESSAGE);
+    assert.equal(calls.length, 1);
+    assert.ok(calls.every((c) => c.url.startsWith(`${BASE}/`)));
+    assert.equal(client.isLoggedIn(), false);
+  });
+
+  it('redirection vers http (même hôte) : refusée', async () => {
+    const { client, calls } = setup(
+      withLogin(() => redirect('http://agoo.example.com/alice/api/resources/'))
+    );
+    await client.login();
+    await assert.rejects(
+      client.listResources(''),
+      (e: any) => e.message === REDIRECT_REFUSED_MESSAGE
+    );
+    assert.equal(calls.length, 2);
+  });
+
+  it('jeton jamais envoyé à un autre serveur', async () => {
+    const { client, calls } = setup(
+      withLogin((call) =>
+        call.url.startsWith(BASE) ? redirect('https://cdn.example.org/x', 301) : json([])
+      )
+    );
+    await client.login();
+    await assert.rejects(client.listResources(''));
+    assert.ok(calls.every((c) => new URL(c.url).origin === BASE));
+  });
+
+  it('redirection sur le même serveur : suivie, avec le jeton', async () => {
+    const { client, calls } = setup(
+      withLogin((call) =>
+        call.url === `${ROOT}/api/resources/Docs/`
+          ? redirect('/alice/api/resources/Documents/', 308)
+          : json([{ name: 'a.txt' }])
+      )
+    );
+    await client.login();
+    assert.equal((await client.listResources('Docs')).length, 1);
+    assert.equal(calls[2].url, `${ROOT}/api/resources/Documents/`);
+    assert.equal(calls[2].headers['X-Auth'], 'T1');
+  });
+
+  it('307 garde méthode et corps ; 303 repasse en GET sans corps', async () => {
+    const kept = setup((call, i) => (i === 0 ? redirect(`${ROOT}/api/login2`, 307) : text('T1')));
+    await kept.client.login();
+    assert.equal(kept.calls[1].method, 'POST');
+    assert.equal(kept.calls[1].body, kept.calls[0].body);
+
+    const toGet = setup((call, i) => (i === 0 ? redirect(`${ROOT}/api/token`, 303) : text('T1')));
+    await toGet.client.login();
+    assert.equal(toGet.calls[1].method, 'GET');
+    assert.equal(toGet.calls[1].body, undefined);
+    assert.equal(toGet.calls[1].headers['Content-Type'], undefined);
+  });
+
+  it('redirections en boucle : arrêt', async () => {
+    const { client, calls } = setup(withLogin(() => redirect(`${ROOT}/api/resources/`)));
+    await client.login();
+    await assert.rejects(client.listResources(''), /trop de redirections/);
+    assert.ok(calls.length <= 1 + 6);
+  });
+
+  it('réponse venue d’une autre origine (redirection suivie par la plateforme) : refusée', async () => {
+    const { client } = setup(
+      withLogin(() => {
+        const res = json([]);
+        Object.defineProperty(res, 'url', { value: 'https://evil.example.net/x' });
+        return res;
+      })
+    );
+    await client.login();
+    await assert.rejects(
+      client.listResources(''),
+      (e: any) => e.message === REDIRECT_REFUSED_MESSAGE
+    );
+  });
+
+  it('le réveil du serveur (sans secret) suit les redirections normalement', async () => {
+    let listed = 0;
+    const { client, calls } = setup(
+      withLogin((call) => {
+        if (call.url === WAKE_URL) return text('ok');
+        listed += 1;
+        return listed === 1 ? text('', 502) : json([]);
+      })
+    );
+    await client.login();
+    await client.listResources('');
+    const wake = calls.find((c) => c.url === WAKE_URL);
+    assert.equal(wake?.redirect, undefined);
+    assert.equal(wake?.headers['X-Auth'], undefined);
+  });
+});
+
+describe('sécurité : chemins et jeton', () => {
+  for (const path of ['..', '../bob', 'Docs/../../bob', './x', 'a/./b']) {
+    it(`chemin « ${path} » refusé sans requête`, async () => {
+      const { client, calls, transferCalls } = setup(withLogin(() => json([])));
+      await client.login();
+      await assert.rejects(client.listResources(path), /Chemin invalide/);
+      await assert.rejects(client.deleteFile(path), /Chemin invalide/);
+      await assert.rejects(client.downloadFile(path, 'x'), /Chemin invalide/);
+      assert.equal(calls.length, 1); // le login seulement
+      assert.equal(transferCalls.length, 0);
+    });
+  }
+
+  it('les noms qui contiennent des points restent acceptés', async () => {
+    const { client, calls } = setup(withLogin(() => json([])));
+    await client.login();
+    await client.listResources('.config/..x/a..b/...');
+    assert.equal(calls[1].url, `${ROOT}/api/resources/.config/..x/a..b/.../`);
+  });
+
+  it('réponse de connexion qui n’est pas un jeton (page HTML) : refusée', async () => {
+    for (const body of ['<html><body>Wi-Fi</body></html>', '', 'a b', 'x'.repeat(9000)]) {
+      const { client } = setup(() => text(body));
+      await assert.rejects(client.login(), AgooError);
+      assert.equal(client.isLoggedIn(), false);
+    }
+  });
+
+  it('accepte un JWT', async () => {
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJ1c2VyIjp7ImlkIjoxfX0.abc-DEF_123';
+    const { client, calls } = setup((call) =>
+      call.url.endsWith('/api/login') ? text(`${jwt}\n`) : json([])
+    );
+    await client.login();
+    await client.listResources('');
+    assert.equal(calls[1].headers['X-Auth'], jwt);
+  });
+
+  it('lien du serveur en http : refusé', () => {
+    assert.throws(
+      () =>
+        new AgooClient(
+          { baseUrl: 'http://agoo.example.com', user: 'alice', login: 'a', password: 'p' },
+          { transfer: {} as FileTransfer }
+        ),
+      /https/
     );
   });
 });

@@ -86,8 +86,12 @@ type Deps = {
   now?: () => number;
 };
 
+// Message d'échec enregistré et affiché : celui d'une AgooError (rédigé
+// pour l'utilisateur, sans URL ni détail interne), sinon un message
+// générique. Reconnue par son nom : ce module n'importe rien d'agoo.ts à
+// l'exécution.
 function errorMessage(e: any): string {
-  return e?.message ?? String(e);
+  return e instanceof Error && e.name === 'AgooError' ? e.message : "L'envoi a échoué.";
 }
 
 export class TransferQueue {
@@ -292,8 +296,11 @@ export class TransferQueue {
           // reprendra avec le prochain client.
           this.patch(entry.id, { state: 'queued' });
         } else {
-          const failure: UploadFailure =
-            e?.conflict ? 'conflict' : e?.network ? 'network' : 'error';
+          const failure: UploadFailure = e?.conflict
+            ? 'conflict'
+            : e?.network
+              ? 'network'
+              : 'error';
           this.patch(entry.id, { state: 'failed', failure, error: errorMessage(e) });
         }
       }
@@ -325,7 +332,11 @@ export class TransferQueue {
     const parts: string[] = [];
     if (progress !== null) parts.push(`${Math.floor(progress * 100)} %`);
     if (waiting > 0) parts.push(`${waiting} autre${waiting > 1 ? 's' : ''} en attente`);
-    this.deps.notifier?.update({ title: `Envoi de ${entry.name}`, text: parts.join(' · '), progress });
+    this.deps.notifier?.update({
+      title: `Envoi de ${entry.name}`,
+      text: parts.join(' · '),
+      progress,
+    });
   }
 
   private find(id: string): UploadEntry | undefined {

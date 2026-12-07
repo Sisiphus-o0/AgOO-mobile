@@ -5,7 +5,15 @@ import { fonts, makeStyles, radius, space, useTheme } from '../theme';
 import Button, { type IconName } from './Button';
 
 // Dossier vide : dit quoi faire, pas seulement que c'est vide.
-export function EmptyState({ icon, title, text }: { icon: IconName; title: string; text?: string }) {
+export function EmptyState({
+  icon,
+  title,
+  text,
+}: {
+  icon: IconName;
+  title: string;
+  text?: string;
+}) {
   const { colors, type } = useTheme();
   const styles = useStyles();
   return (
@@ -30,6 +38,37 @@ export function ErrorNotice({ message, onRetry }: { message: string; onRetry?: (
       </View>
       {onRetry && <Button label="Réessayer" icon="refresh" variant="secondary" onPress={onRetry} />}
     </View>
+  );
+}
+
+// Avertissement sous le titre (cache du serveur plein...). Touché, il
+// mène au détail.
+export function WarningNotice({
+  message,
+  onPress,
+  accessibilityHint,
+}: {
+  message: string;
+  onPress?: () => void;
+  accessibilityHint?: string;
+}) {
+  const { colors, type } = useTheme();
+  const styles = useStyles();
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={!onPress}
+      accessibilityRole={onPress ? 'button' : undefined}
+      // Le message seul : sans cela, les caractères des icônes (police
+      // d'icônes) seraient lus avec lui.
+      accessibilityLabel={message}
+      accessibilityHint={accessibilityHint}
+      style={({ pressed }) => [styles.warning, pressed && styles.warningPressed]}
+    >
+      <Ionicons name="warning-outline" size={22} color={colors.amber} />
+      <Text style={[type.body, styles.errorText]}>{message}</Text>
+      {onPress && <Ionicons name="chevron-forward" size={18} color={colors.muted} />}
+    </Pressable>
   );
 }
 
@@ -143,6 +182,17 @@ const useStyles = makeStyles(({ colors }) => ({
   },
   errorRow: { flexDirection: 'row', gap: space.sm, alignItems: 'flex-start' },
   errorText: { flex: 1, color: colors.ink },
+  warning: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    marginHorizontal: space.lg,
+    marginTop: space.sm,
+    padding: space.md,
+    borderRadius: radius.field,
+    backgroundColor: colors.amberTint,
+  },
+  warningPressed: { opacity: 0.85 },
   tag: {
     alignSelf: 'flex-start',
     borderRadius: radius.pill,
@@ -168,8 +218,19 @@ const useStyles = makeStyles(({ colors }) => ({
   uploadPressed: { opacity: 0.85 },
   uploadRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   uploadText: { flex: 1, gap: 1 },
-  uploadDetail: { fontFamily: fonts.regular, fontSize: 13, lineHeight: 18, color: colors.onInverse, opacity: 0.8 },
+  uploadDetail: {
+    fontFamily: fonts.regular,
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.onInverse,
+    opacity: 0.8,
+  },
   // Barre d'avancement fine, en bas du bandeau.
-  track: { height: 3, borderRadius: 2, backgroundColor: colors.onInverse + '40', overflow: 'hidden' },
+  track: {
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: colors.onInverse + '40',
+    overflow: 'hidden',
+  },
   fill: { height: 3, borderRadius: 2, backgroundColor: colors.onInverse },
 }));
