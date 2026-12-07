@@ -8,6 +8,7 @@ import { diskFiles, File, network, putFile } from './faux-fichiers';
 import { loginCount, server } from './faux-serveur';
 import {
   advance,
+  answer,
   DEMO_REPLY_MS,
   DEMO_UPLOAD_MS,
   open,
@@ -209,6 +210,7 @@ describe('app verrouillée pendant le téléchargement', () => {
     await advance(LOCK_AFTER_IDLE_MS);
     await transfers[0].finish();
     await press('Se déconnecter');
+    await answer('Se déconnecter');
     await advance(0);
     expect(shared()).toEqual([]);
     expect(inCache()).toEqual([]);

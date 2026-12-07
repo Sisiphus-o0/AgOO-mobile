@@ -3,7 +3,6 @@ import * as DocumentPicker from 'expo-document-picker';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   BackHandler,
   FlatList,
   Pressable,
@@ -31,6 +30,7 @@ import { pendingBytes, shouldDeleteRemoteAfterCancel, type TransferQueue } from 
 import { useUploads, type UploadEntry, type UploadProgress } from '../uploads';
 import { useSyncWatcher } from '../syncs';
 import { fitsInCache, meter, uploadRoom, USAGE_CHECK_MS, within, type UsageState } from '../usage';
+import { cancelledUploads, plural } from '../texts';
 import {
   fonts,
   makeStyles,
@@ -45,6 +45,7 @@ import {
 import ActionSheet, { type SheetAction } from '../ui/ActionSheet';
 import FileRow, { describeFile, fileState, FileTile } from '../ui/FileRow';
 import FolderHeader, { folderTitle, HeaderIconButton, parentPath } from '../ui/FolderHeader';
+import QuestionSheet from '../ui/QuestionSheet';
 import {
   DownloadBar,
   EmptyState,
@@ -55,6 +56,7 @@ import {
   WarningNotice,
 } from '../ui/States';
 import StorageSummary from '../ui/StorageSummary';
+import { useSheets } from '../ui/useSheets';
 import FolderPickerModal from './FolderPickerModal';
 
 type Props = {
@@ -74,14 +76,6 @@ type Props = {
   uploadAccount: string;
 };
 
-// Alerte d'erreur, sauf si la session est perdue : l'app est déjà revenue
-// à l'écran de connexion, qui affiche lui-même le message. Seuls les
-// messages rédigés pour l'utilisateur sont montrés (voir userMessage).
-function showError(e: unknown) {
-  if (isSessionExpiredError(e)) return;
-  Alert.alert('Erreur', userMessage(e));
-}
-
 const APPEARANCE_LABELS: Record<ThemePreference, string> = {
   light: 'Clair',
   dark: 'Sombre',
@@ -98,10 +92,6 @@ const APPEARANCE_OPTIONS: { value: ThemePreference; icon: SheetAction['icon']; h
 const DONE_NOTICE_MS = 4000;
 
 type PickedFile = { name: string; uri: string; size: number };
-
-function plural(n: number, one: string, many: string): string {
-  return `${n} ${n > 1 ? many : one}`;
-}
 
 // « 50 % · 512 o sur 1,0 Ko »
 function describeProgress(done: number, total: number): string {
@@ -167,13 +157,12 @@ export default function BrowserScreen({
   // effacer le bandeau d'une autre action.
   const [checkingRoom, setCheckingRoom] = useState(false);
 
-  // Feuilles d'actions : elles restent montées et l'on bascule `visible`
-  // (voir ActionSheet). Le fichier ciblé est gardé à part pour que le
-  // contenu ne disparaisse pas pendant l'animation de fermeture.
+  // Feuilles d'actions et questions, une seule à la fois. Elles restent
+  // montées et l'on bascule `visible` (voir ActionSheet). Le fichier ciblé
+  // est gardé à part pour que le contenu ne disparaisse pas pendant
+  // l'animation de fermeture.
+  const { sheets, question, sheetProps } = useSheets(locked);
   const [sheetItem, setSheetItem] = useState<ResourceItem | null>(null);
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [appearanceOpen, setAppearanceOpen] = useState(false);
   // Espace sur le serveur (cache, archive), affiché dans le menu.
   const [usage, setUsage] = useState<UsageState>({ status: 'loading' });
   const usageSeq = useRef(0);
@@ -181,9 +170,7 @@ export default function BrowserScreen({
 
   // Envois : liste (feuille) et envoi choisi dans la liste.
   const { entries: uploads, progress } = useUploads(queue, uploadAccount);
-  const [uploadsOpen, setUploadsOpen] = useState(false);
   const [uploadItem, setUploadItem] = useState<UploadEntry | null>(null);
-  const [uploadItemOpen, setUploadItemOpen] = useState(false);
   // Hauteur du bas de l'écran (bouton, bandeaux) : la liste s'arrête
   // au-dessus.
   const [bottomHeight, setBottomHeight] = useState(TOUCH + 12);
@@ -306,7 +293,7 @@ export default function BrowserScreen({
   }, [refreshUsage]);
 
   function openMenu() {
-    setMenuOpen(true);
+    sheets.open('menu');
     refreshUsage();
   }
 
@@ -327,11 +314,11 @@ export default function BrowserScreen({
   // feuille se ferme s'il n'y est plus (terminé).
   const uploadItemLive = uploadItem ? uploads.find((e) => e.id === uploadItem.id) : undefined;
   useEffect(() => {
-    if (uploadItem && !uploadItemLive) setUploadItemOpen(false);
-  }, [uploadItem, uploadItemLive]);
+    if (uploadItem && !uploadItemLive) sheets.close('upload');
+  }, [sheets, uploadItem, uploadItemLive]);
   useEffect(() => {
-    if (uploads.length === 0) setUploadsOpen(false);
-  }, [uploads.length]);
+    if (uploads.length === 0) sheets.close('uploads');
+  }, [sheets, uploads.length]);
 
   // Bouton retour Android : remonte d'un dossier ; à la racine, le
   // comportement par défaut (quitter l'app) s'applique. Les feuilles
@@ -346,20 +333,22 @@ export default function BrowserScreen({
   }, [navigate]);
 
   useEffect(() => {
-    if (!locked) return;
-    setSheetOpen(false);
-    setMenuOpen(false);
-    setAppearanceOpen(false);
-    setUploadsOpen(false);
-    setUploadItemOpen(false);
-    setMovingItem(null);
-  }, [locked]);
-
-  useEffect(() => {
     if (!done) return;
     const timer = setTimeout(() => setDone(null), DONE_NOTICE_MS);
     return () => clearTimeout(timer);
   }, [done]);
+
+  // Simple message, à fermer.
+  function tell(title: string, message: string) {
+    sheets.ask({ title, message });
+  }
+
+  // Message d'erreur, sauf si la session est perdue : l'app est déjà revenue
+  // à l'écran de connexion, qui affiche lui-même le message. Seuls les
+  // messages rédigés pour l'utilisateur sont montrés (voir userMessage).
+  function showError(e: unknown) {
+    if (!isSessionExpiredError(e)) tell('Erreur', userMessage(e));
+  }
 
   // Fin d'une action longue (bandeau du bas) : confirmation ou erreur.
   function finish(message: string) {
@@ -400,7 +389,7 @@ export default function BrowserScreen({
       return;
     }
     setSheetItem(item);
-    setSheetOpen(true);
+    sheets.open('file');
   }
 
   function fileActions(item: ResourceItem | null): SheetAction[] {
@@ -425,7 +414,10 @@ export default function BrowserScreen({
       label: 'Déplacer vers un autre dossier',
       icon: 'folder-open-outline',
       hint: "Expérimental : le fichier d'origine peut rester en place.",
-      onPress: () => setMovingItem(item),
+      onPress: () => {
+        setMovingItem(item);
+        sheets.open('move');
+      },
     });
     actions.push({
       label: 'Supprimer',
@@ -440,12 +432,12 @@ export default function BrowserScreen({
     try {
       const outcome = await downloads.start(client, item);
       if (outcome === 'busy') {
-        Alert.alert(
+        tell(
           'Téléchargement en cours',
           `Attends la fin du téléchargement de « ${downloads.busyWith} » avant d'en lancer un autre.`
         );
       } else if (outcome === 'unavailable') {
-        Alert.alert(
+        tell(
           'Téléchargé',
           "Le fichier a été téléchargé, mais le partage n'est pas disponible sur cet appareil."
         );
@@ -455,15 +447,13 @@ export default function BrowserScreen({
     }
   }
 
-  function confirmDelete(item: ResourceItem) {
-    Alert.alert(
-      'Supprimer le fichier ?',
-      `« ${item.name} » sera supprimé définitivement du serveur.`,
-      [
-        { text: 'Annuler', style: 'cancel' },
-        { text: 'Supprimer', style: 'destructive', onPress: () => deleteItem(item) },
-      ]
-    );
+  async function confirmDelete(item: ResourceItem) {
+    const accepted = await sheets.ask({
+      title: 'Supprimer le fichier ?',
+      message: `« ${item.name} » sera supprimé définitivement du serveur.`,
+      accept: { label: 'Supprimer', icon: 'trash-outline', destructive: true },
+    });
+    if (accepted) deleteItem(item);
   }
 
   function deleteItem(item: ResourceItem) {
@@ -488,7 +478,7 @@ export default function BrowserScreen({
   function confirmMove(destinationFolder: string) {
     if (!movingItem) return;
     const item = movingItem;
-    setMovingItem(null);
+    sheets.close('move');
     return runFileAction(
       item,
       async () => {
@@ -510,7 +500,7 @@ export default function BrowserScreen({
     if (status === 0) {
       setDone('Synchronisation terminée.');
     } else {
-      Alert.alert(
+      tell(
         'La synchronisation a échoué',
         `Le serveur ne l'a pas menée au bout (code ${status}). Réessaie plus tard.`
       );
@@ -553,9 +543,7 @@ export default function BrowserScreen({
         );
       }
     }
-    if (errors.length > 0 && mounted.current) {
-      Alert.alert("Impossible d'ajouter à la file d'envoi", errors.join('\n'));
-    }
+    if (errors.length > 0) tell("Impossible d'ajouter à la file d'envoi", errors.join('\n'));
   }
 
   function discardFiles(files: PickedFile[]) {
@@ -593,25 +581,16 @@ export default function BrowserScreen({
     );
     if (conflicts.length === 0) return;
     const single = conflicts.length === 1;
-    Alert.alert(
-      single ? 'Ce fichier existe déjà' : `${conflicts.length} fichiers existent déjà`,
-      single
+    const replace = await sheets.ask({
+      title: single ? 'Ce fichier existe déjà' : `${conflicts.length} fichiers existent déjà`,
+      message: single
         ? `Un fichier « ${conflicts[0].name} » est déjà dans ce dossier. Le remplacer par celui de ton téléphone ? L'ancien peut être effacé dès le début de l'envoi, même si celui-ci n'aboutit pas.`
         : `${conflicts.map((f) => `« ${f.name} »`).join(', ')} sont déjà dans ce dossier. Les remplacer par ceux de ton téléphone ? Les anciens peuvent être effacés dès le début de l'envoi, même si celui-ci n'aboutit pas.`,
-      [
-        {
-          text: single ? 'Annuler' : 'Ne pas les envoyer',
-          style: 'cancel',
-          onPress: () => discardFiles(conflicts),
-        },
-        {
-          text: 'Remplacer',
-          style: 'destructive',
-          onPress: () => enqueueFiles(conflicts, folder, true),
-        },
-      ],
-      { cancelable: true, onDismiss: () => discardFiles(conflicts) }
-    );
+      accept: { label: 'Remplacer', icon: 'swap-horizontal-outline', destructive: true },
+      cancelLabel: single ? 'Annuler' : 'Ne pas les envoyer',
+    });
+    if (replace) enqueueFiles(conflicts, folder, true);
+    else discardFiles(conflicts);
   }
 
   // Place dans le cache du serveur, vérifiée comme le fait le client
@@ -643,22 +622,16 @@ export default function BrowserScreen({
       waiting > 0 ? `, en plus des ${formatBytes(waiting)} qui attendent déjà de partir` : '';
     const roomText =
       room > 0 ? `n'a plus que ${formatBytes(room)} de libre` : "n'a plus de place libre";
-    return new Promise((resolve) => {
-      Alert.alert(
-        'Pas assez de place dans le cache',
-        `${what} ${formatBytes(total)}${waitingText}, mais le cache du serveur ${roomText} pour les envois (10 % sont gardés en réserve). L'envoi risque d'être refusé.`,
-        [
-          { text: 'Annuler', style: 'cancel', onPress: () => resolve(false) },
-          { text: 'Envoyer quand même', onPress: () => resolve(true) },
-        ],
-        { cancelable: true, onDismiss: () => resolve(false) }
-      );
+    return sheets.ask({
+      title: 'Pas assez de place dans le cache',
+      message: `${what} ${formatBytes(total)}${waitingText}, mais le cache du serveur ${roomText} pour les envois (10 % sont gardés en réserve). L'envoi risque d'être refusé.`,
+      accept: { label: 'Envoyer quand même', icon: 'cloud-upload-outline' },
     });
   }
 
   function openUpload(entry: UploadEntry) {
     setUploadItem(entry);
-    setUploadItemOpen(true);
+    sheets.open('upload');
   }
 
   // Annule un envoi. S'il avait commencé, le fichier incomplet est
@@ -703,23 +676,20 @@ export default function BrowserScreen({
     return actions;
   }
 
-  function confirmLogout() {
-    if (uploads.length === 0) {
-      onLogout();
-      return;
-    }
-    Alert.alert(
-      'Des envois ne sont pas terminés',
-      `${plural(uploads.length, 'envoi sera annulé', 'envois seront annulés')} et les fichiers en attente retirés de ce téléphone.`,
-      [
-        { text: 'Annuler', style: 'cancel' },
-        {
-          text: isDemo ? 'Quitter la démo' : 'Se déconnecter',
-          style: 'destructive',
-          onPress: onLogout,
+  async function confirmLogout() {
+    if (uploads.length > 0) {
+      const accepted = await sheets.ask({
+        title: 'Des envois ne sont pas terminés',
+        message: cancelledUploads(uploads.length),
+        accept: {
+          label: isDemo ? 'Quitter la démo' : 'Se déconnecter',
+          icon: 'log-out-outline',
+          destructive: true,
         },
-      ]
-    );
+      });
+      if (!accepted) return;
+    }
+    onLogout();
   }
 
   const ongoing = activity ?? (checkingRoom ? "Vérification de l'espace…" : null);
@@ -746,7 +716,7 @@ export default function BrowserScreen({
             .filter(Boolean)
             .join(' · ')}
           progress={fraction}
-          onPress={() => setUploadsOpen(true)}
+          onPress={() => sheets.open('uploads')}
         />
       );
     } else if (failedUploads.length > 0) {
@@ -764,7 +734,7 @@ export default function BrowserScreen({
               : 'Touche pour voir la liste.'
           }
           progress={null}
-          onPress={() => setUploadsOpen(true)}
+          onPress={() => sheets.open('uploads')}
         />
       );
     } else {
@@ -773,7 +743,7 @@ export default function BrowserScreen({
           state="waiting"
           title={`${plural(waitingCount, 'envoi', 'envois')} en attente`}
           progress={null}
-          onPress={() => setUploadsOpen(true)}
+          onPress={() => sheets.open('uploads')}
         />
       );
     }
@@ -795,7 +765,7 @@ export default function BrowserScreen({
       label: 'Apparence',
       icon: 'contrast-outline',
       hint: APPEARANCE_LABELS[themePreference],
-      onPress: () => setAppearanceOpen(true),
+      onPress: () => sheets.open('appearance'),
     },
     {
       label: isDemo ? 'Quitter la démo' : 'Se déconnecter',
@@ -895,27 +865,25 @@ export default function BrowserScreen({
       </View>
 
       <ActionSheet
-        visible={sheetOpen}
+        {...sheetProps('file')}
         title={sheetItem?.name}
         subtitle={sheetItem ? describeFile(sheetItem) : undefined}
         leading={sheetItem ? <FileTile item={sheetItem} size={44} /> : undefined}
         actions={fileActions(sheetItem)}
-        onClose={() => setSheetOpen(false)}
       />
 
       <ActionSheet
-        visible={menuOpen}
+        {...sheetProps('menu')}
         title={account?.name}
         subtitle={account?.detail}
         leading={account ? <AccountBadge /> : undefined}
         actions={menuActions}
-        onClose={() => setMenuOpen(false)}
       >
         <StorageSummary state={usage} />
       </ActionSheet>
 
       <ActionSheet
-        visible={appearanceOpen}
+        {...sheetProps('appearance')}
         title="Apparence"
         actions={APPEARANCE_OPTIONS.map((option) => ({
           label: APPEARANCE_LABELS[option.value],
@@ -924,11 +892,10 @@ export default function BrowserScreen({
           selected: themePreference === option.value,
           onPress: () => setThemePreference(option.value),
         }))}
-        onClose={() => setAppearanceOpen(false)}
       />
 
       <ActionSheet
-        visible={uploadsOpen}
+        {...sheetProps('uploads')}
         title="Envois"
         subtitle={[
           runningUpload && '1 en cours',
@@ -945,11 +912,10 @@ export default function BrowserScreen({
           hint: describeUpload(entry, progress[entry.id]),
           onPress: () => openUpload(entry),
         }))}
-        onClose={() => setUploadsOpen(false)}
       />
 
       <ActionSheet
-        visible={uploadItemOpen}
+        {...sheetProps('upload')}
         title={uploadItem?.name}
         subtitle={
           uploadItem
@@ -958,20 +924,28 @@ export default function BrowserScreen({
         }
         cancelLabel="Fermer"
         actions={uploadActions(uploadItemLive)}
-        onClose={() => setUploadItemOpen(false)}
       />
 
       {movingItem && (
         <FolderPickerModal
-          visible
+          {...sheetProps('move')}
           client={client}
           fileName={movingItem.name}
           filePath={movingItem.path}
           initialPath={path}
-          onCancel={() => setMovingItem(null)}
+          onClosed={() => {
+            setMovingItem(null);
+            sheets.closed('move');
+          }}
           onConfirm={confirmMove}
         />
       )}
+
+      <QuestionSheet
+        {...sheetProps('question')}
+        question={question}
+        onAccept={() => sheets.accept()}
+      />
     </View>
   );
 }

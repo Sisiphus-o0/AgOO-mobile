@@ -150,6 +150,18 @@ describe('déplacement', () => {
     expect(await screen.findByText('inventaire.csv')).toBeOnTheScreen();
   });
 
+  it('annulé ou terminé : les autres menus s’ouvrent toujours', async () => {
+    await startDemo();
+    await chooseFolderFor('inventaire.csv');
+    await press('Annuler');
+    await chooseFolderFor('inventaire.csv');
+    await enter('Documents');
+    await press('Déplacer dans « Documents »');
+    await advance(DEMO_REPLY_MS);
+    await open('config.json');
+    expect(screen.getByRole('button', { name: 'Supprimer' })).toBeOnTheScreen();
+  });
+
   it('la démo refuse comme le vrai client', async () => {
     const client = new MockAgooClient();
     const move = async (source: string, destination: string) => {

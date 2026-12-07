@@ -141,7 +141,7 @@ téléphone se font après, avec l'APK (« À tester par toi »).
     message de lancement ne promet plus que « le serveur te préviendra ».
   - Tests : les trois états et une réponse illisible ; l'horloge simulée (30 s, 30 min, arrière-plan) ; aucun réveil.
 
-- [ ] **Lot 7 — Un écran verrouillé vraiment fermé** (audit, point 3 ; sécurité, points 7 et 8)
+- [x] ✅ **Lot 7 — Un écran verrouillé vraiment fermé** (audit, point 3 ; sécurité, points 7 et 8)
   - « Se déconnecter » et « Utiliser un autre compte » depuis l'écran verrouillé demandent **toujours** confirmation, en disant ce
     qui sera perdu (nombre d'envois en attente).
   - **Seulement si le lot 2 est ✅** : les huit `Alert.alert` de `BrowserScreen.tsx` deviennent des feuilles de l'app (sur la base d'`ActionSheet`) : une alerte native
@@ -218,7 +218,7 @@ Début : lundi 07/12/2026, 18:25. Aucun nouveau lot (sauf le 9) après 22:25.
 - Au 4ᵉ 502 de suite, le message est enfin « Le serveur reste indisponible… » : il existait, mais ne pouvait pas s'afficher.
 - Les faux serveurs des tests refusent au-delà d'un nombre de requêtes : une régression qui boucle échoue au lieu de tourner sans fin.
 
-**Lot 4** (18:54 – 19:03) ✅
+**Lot 4** (18:54 – 19:02) ✅
 - Nouveau module `src/queueStore.ts`. Le remplacement n'est pas d'un seul tenant sur iOS (expo-file-system supprime l'ancien
   fichier avant de déplacer le nouveau) : une copie complète est donc **plus récente** que la liste, elle est relue en premier et
   prend sa place avant toute nouvelle écriture. Sans cela, une app tuée deux fois de suite pouvait encore tout perdre (vu par un test).
@@ -238,13 +238,22 @@ Début : lundi 07/12/2026, 18:25. Aucun nouveau lot (sauf le 9) après 22:25.
 - Nouveaux modules : `src/download.ts` (la logique, testée avec Node) et `src/downloads.ts` (le branchement).
 - La démo simule un téléchargement de 3 s, pour pouvoir l'annuler.
 
-**Lot 6** (19:10 – 19:15) ✅
+**Lot 6** (19:10 – 19:13) ✅
 - Une réponse illisible vaut « pas encore finie » : le fichier de résultat peut être en cours d'écriture. Le client de référence y voit
   un échec (code 255) ; ici, mieux vaut se taire que d'annoncer un faux échec.
 - Les lectures du suivi ne réveillent pas le serveur **et** ne renouvellent pas la session : se reconnecter pourrait le réveiller. Si
   le jeton expire, le suivi réessaie 30 s plus tard, la prochaine action de l'utilisateur l'ayant renouvelé.
 - Après un retour dans l'app, la lecture suivante part aussitôt si 30 s sont passées.
 - En cas d'échec aussi, le dossier et l'espace sont relus (une partie du travail a pu être faite).
+
+**Lot 7** (19:14 – 19:21) ✅
+- Neuf questions et messages, et non huit : l'échec d'une synchronisation (lot 6) en a ajouté un.
+- Nouveau module `src/sheets.ts` (testé avec Node) : il décide quelle feuille est à l'écran. Une seule à la fois, fermeture comprise ;
+  une question attend que le menu ouvert se ferme.
+- Une question qui **arrive** pendant le verrouillage (une erreur, par exemple) n'est pas refusée : elle est posée au déverrouillage.
+- Écran disparu (session perdue) : la question ouverte est refusée aussi, et les fichiers choisis jetés.
+- « Utiliser un autre compte » n'efface les envois qu'à la connexion d'un **autre** compte : le message le dit ainsi.
+- Non testé ici : la fin de l'animation sur iOS (`onDismiss`), que Jest ne joue pas. Même mécanisme qu'avant pour les menus.
 
 ## Bilan
 

@@ -1,11 +1,11 @@
 // Outils des tests d'écran : gestes et lectures, tels que les ferait la
 // personne qui tient le téléphone. Les tests passent par App et par les
 // textes visibles, jamais par l'intérieur des composants.
-import { act, fireEvent, render, screen, userEvent } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, userEvent, within } from '@testing-library/react-native';
 import type { TestInstance } from 'test-renderer';
 import * as DocumentPicker from 'expo-document-picker';
 import React from 'react';
-import { Alert, AppState, DeviceEventEmitter, type AppStateStatus } from 'react-native';
+import { AppState, DeviceEventEmitter, type AppStateStatus } from 'react-native';
 import App from '../App';
 import { uploadQueue } from '../src/uploads';
 import { putFile } from './faux-fichiers';
@@ -15,10 +15,8 @@ import { saveCredentials } from './faux-trousseau';
 // --- Démarrage ---
 
 const appStateListeners = new Set<(state: AppStateStatus) => void>();
-const alert = jest.spyOn(Alert, 'alert');
 
 beforeEach(() => {
-  alert.mockReset();
   appStateListeners.clear();
   AppState.currentState = 'active';
   jest.mocked(AppState.addEventListener).mockImplementation((_type, listener) => {
@@ -114,21 +112,27 @@ export async function setAppState(state: AppStateStatus): Promise<void> {
   });
 }
 
-// --- Questions (alertes) ---
+// --- Questions ---
 
-// Dernière question posée, ou null.
+const anywhere = { includeHiddenElements: true };
+
+// Question posée, ou null. Elle est cherchée même derrière l'écran verrouillé
+// (une fenêtre modale s'affiche par-dessus), et il ne peut y en avoir qu'une.
 export function question(): { title: string; message: string; answers: string[] } | null {
-  const call = alert.mock.calls.at(-1);
-  if (!call) return null;
-  const [title, message = '', buttons = []] = call;
-  return { title, message, answers: buttons.map((b) => b.text ?? '') };
+  const sheet = screen.queryByTestId('question', anywhere);
+  if (!sheet) return null;
+  const textIn = (element: TestInstance) =>
+    String(within(element).getAllByText(/./, anywhere)[0].props.children);
+  const answers = within(sheet).getAllByRole('button', anywhere).map(textIn);
+  return {
+    title: textIn(sheet),
+    message: String(within(sheet).getByTestId('question-message', anywhere).props.children),
+    // La réponse qui refuse, en bas de la feuille, d'abord.
+    answers: [...answers.slice(-1), ...answers.slice(0, -1)],
+  };
 }
 
 export async function answer(text: string): Promise<void> {
-  const button = alert.mock.calls.at(-1)?.[2]?.find((b) => b.text === text);
-  if (!button) throw new Error(`aucune réponse « ${text} » à la question posée`);
-  alert.mockClear();
-  await act(async () => {
-    button.onPress?.();
-  });
+  const sheet = screen.getByTestId('question');
+  await tap(within(sheet).getByRole('button', { name: text }));
 }

@@ -1,9 +1,10 @@
 import { Ionicons } from '@react-native-vector-icons/ionicons';
-import React, { useEffect, useRef, type ReactNode } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useRef, type ReactNode } from 'react';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fonts, makeStyles, radius, space, TOUCH, useTheme } from '../theme';
 import type { IconName } from './Button';
+import { useModalClosed } from './useModalClosed';
 
 export type SheetAction = {
   // Identifiant si deux actions peuvent porter le même libellé.
@@ -28,6 +29,9 @@ type Props = {
   // Bouton qui ferme la feuille (« Annuler » par défaut).
   cancelLabel?: string;
   onClose: () => void;
+  // Feuille tout à fait fermée, et action choisie lancée.
+  onClosed?: () => void;
+  testID?: string;
 };
 
 // Feuille d'actions affichée en bas de l'écran. Remplace les menus faits
@@ -50,19 +54,17 @@ export default function ActionSheet({
   actions,
   cancelLabel,
   onClose,
+  onClosed,
+  testID,
 }: Props) {
   const pending = useRef<(() => void) | null>(null);
 
-  const runPending = () => {
+  const handleClosed = useModalClosed(visible, () => {
     const action = pending.current;
     pending.current = null;
     action?.();
-  };
-
-  useEffect(() => {
-    // Sur iOS, on attend onDismiss (fin de l'animation de fermeture).
-    if (!visible && Platform.OS !== 'ios') runPending();
-  }, [visible]);
+    onClosed?.();
+  });
 
   function choose(action: SheetAction) {
     pending.current = action.onPress;
@@ -77,7 +79,7 @@ export default function ActionSheet({
       statusBarTranslucent
       navigationBarTranslucent
       onRequestClose={onClose}
-      onDismiss={runPending}
+      onDismiss={handleClosed}
     >
       <SafeAreaProvider>
         <Sheet
@@ -88,6 +90,7 @@ export default function ActionSheet({
           cancelLabel={cancelLabel}
           onClose={onClose}
           onChoose={choose}
+          testID={testID}
         >
           {children}
         </Sheet>
@@ -105,7 +108,8 @@ function Sheet({
   cancelLabel = 'Annuler',
   onClose,
   onChoose,
-}: Omit<Props, 'visible'> & { onChoose: (a: SheetAction) => void }) {
+  testID,
+}: Omit<Props, 'visible' | 'onClosed'> & { onChoose: (a: SheetAction) => void }) {
   const insets = useSafeAreaInsets();
   const { colors, type } = useTheme();
   const styles = useStyles();
@@ -117,7 +121,10 @@ function Sheet({
         accessibilityRole="button"
         accessibilityLabel="Fermer"
       />
-      <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, space.lg) }]}>
+      <View
+        testID={testID}
+        style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, space.lg) }]}
+      >
         <View style={styles.grabber} />
         {(title || leading) && (
           <View style={styles.header}>

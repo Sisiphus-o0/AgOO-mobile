@@ -1,30 +1,47 @@
 import { Ionicons } from '@react-native-vector-icons/ionicons';
-import React from 'react';
+import React, { useState } from 'react';
 import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { Question } from '../sheets';
 import { makeStyles, space, useTheme } from '../theme';
 import Button from '../ui/Button';
+import QuestionSheet from '../ui/QuestionSheet';
 
 type Props = {
   busy: boolean;
   error?: string | null;
   onUnlock: () => void;
   // Issue de secours : changer de compte (au démarrage) ou se déconnecter
-  // (verrouillage automatique en cours de session).
-  secondaryLabel?: string;
-  onSecondary: () => void;
+  // (verrouillage automatique en cours de session). N'importe qui peut
+  // toucher cet écran : une question dit d'abord ce qui sera perdu.
+  leaveLabel: string;
+  leaveMessage: () => string;
+  onLeave: () => void;
 };
 
 export default function LockScreen({
   busy,
   error,
   onUnlock,
-  secondaryLabel = 'Utiliser un autre compte',
-  onSecondary,
+  leaveLabel,
+  leaveMessage,
+  onLeave,
 }: Props) {
   const insets = useSafeAreaInsets();
   const { colors, type } = useTheme();
   const styles = useStyles();
+  const [asking, setAsking] = useState(false);
+  const [question, setQuestion] = useState<Question | null>(null);
+
+  function askToLeave() {
+    setQuestion({
+      title: `${leaveLabel} ?`,
+      message: leaveMessage(),
+      accept: { label: leaveLabel, icon: 'log-out-outline', destructive: true },
+    });
+    setAsking(true);
+  }
+
   return (
     <View
       style={[styles.screen, { paddingTop: insets.top, paddingBottom: insets.bottom + space.xl }]}
@@ -43,8 +60,14 @@ export default function LockScreen({
       </View>
       <View style={styles.actions}>
         <Button label="Déverrouiller" icon="finger-print" onPress={onUnlock} loading={busy} />
-        <Button label={secondaryLabel} variant="quiet" onPress={onSecondary} disabled={busy} />
+        <Button label={leaveLabel} variant="quiet" onPress={askToLeave} disabled={busy} />
       </View>
+      <QuestionSheet
+        question={question}
+        visible={asking}
+        onAccept={onLeave}
+        onClose={() => setAsking(false)}
+      />
     </View>
   );
 }

@@ -22,6 +22,7 @@ import Button from '../ui/Button';
 import FileRow from '../ui/FileRow';
 import FolderHeader, { folderTitle, parentPath } from '../ui/FolderHeader';
 import { EmptyState, ErrorNotice } from '../ui/States';
+import { useModalClosed } from '../ui/useModalClosed';
 
 type Props = {
   visible: boolean;
@@ -29,7 +30,8 @@ type Props = {
   fileName: string; // fichier à déplacer
   filePath: string; // et son chemin : on ne le déplace pas dans son propre dossier
   initialPath: string;
-  onCancel: () => void;
+  onClose: () => void;
+  onClosed: () => void; // tout à fait fermé
   onConfirm: (destinationPath: string) => void;
 };
 
@@ -38,11 +40,12 @@ type Props = {
 // d'accueil.
 export default function FolderPickerModal(props: Props) {
   const [path, setPath] = useState(props.initialPath);
+  const handleClosed = useModalClosed(props.visible, props.onClosed);
 
   // Bouton retour Android : remonte d'un dossier, ou ferme à la racine.
   function handleRequestClose() {
     if (path !== '') setPath(parentPath(path));
-    else props.onCancel();
+    else props.onClose();
   }
 
   return (
@@ -52,6 +55,7 @@ export default function FolderPickerModal(props: Props) {
       statusBarTranslucent
       navigationBarTranslucent
       onRequestClose={handleRequestClose}
+      onDismiss={handleClosed}
     >
       <SafeAreaProvider>
         <FolderPicker {...props} path={path} setPath={setPath} />
@@ -66,7 +70,7 @@ function FolderPicker({
   fileName,
   filePath,
   initialPath,
-  onCancel,
+  onClose,
   onConfirm,
   path,
   setPath,
@@ -118,7 +122,7 @@ function FolderPicker({
   const cancel = (
     <Pressable
       accessibilityRole="button"
-      onPress={onCancel}
+      onPress={onClose}
       hitSlop={8}
       style={({ pressed }) => [styles.cancel, pressed && styles.pressed]}
     >

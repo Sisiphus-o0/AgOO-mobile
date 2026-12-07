@@ -20,6 +20,7 @@ import {
   UnlockError,
   verifyBiometricUnlock,
 } from './src/storage';
+import { cancelledUploads } from './src/texts';
 import { fontAssets, fonts, makeStyles, useTheme } from './src/theme';
 import { setTransferNotificationDiscreet } from './src/transferNotification';
 import { accountKey, DEMO_ACCOUNT, useUploadQueue } from './src/uploads';
@@ -215,6 +216,18 @@ export default function App() {
     setPhase('settings');
   }
 
+  // Ce qui sera perdu en quittant l'écran verrouillé, sans nom de fichier.
+  function leaveMessage(condition = ''): string {
+    const erased = 'Tes identifiants seront effacés de cet appareil.';
+    const n = uploads.getSnapshot().entries.filter((e) => e.account !== DEMO_ACCOUNT).length;
+    return n > 0 ? `${erased} ${condition}${cancelledUploads(n)}` : erased;
+  }
+
+  // Les envois ne sont abandonnés qu'à la connexion d'un autre compte.
+  function otherAccountMessage(): string {
+    return leaveMessage('Si tu te connectes à un autre compte, ');
+  }
+
   async function handleUnlock() {
     setUnlocking(true);
     setUnlockError(null);
@@ -250,7 +263,9 @@ export default function App() {
         busy={false}
         error={lockError}
         onUnlock={attemptAutoConnect}
-        onSecondary={handleUseAnotherAccount}
+        leaveLabel="Utiliser un autre compte"
+        leaveMessage={otherAccountMessage}
+        onLeave={handleUseAnotherAccount}
       />
     );
   } else if (phase === 'browser' && client && uploadAccount) {
@@ -305,8 +320,9 @@ export default function App() {
               busy={unlocking}
               error={unlockError}
               onUnlock={handleUnlock}
-              secondaryLabel="Se déconnecter"
-              onSecondary={handleLogout}
+              leaveLabel="Se déconnecter"
+              leaveMessage={leaveMessage}
+              onLeave={handleLogout}
             />
           </View>
         )}
