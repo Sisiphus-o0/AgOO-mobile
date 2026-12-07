@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { userMessage, type AgooClient, type AgooConfig } from '../agoo';
 import { createAgooClient } from '../files';
 import { lockPolicyDescription } from '../lockPolicy';
+import { linkFromConfig, parseLink, savedPasswordFor } from '../loginForm';
 import { biometricsAvailable, isBiometricLockEnabled } from '../storage';
 import { fonts, makeStyles, radius, space, useTheme } from '../theme';
 import Button from '../ui/Button';
@@ -22,30 +23,6 @@ type Props = {
   message?: string | null;
 };
 
-// Reconstruit le lien personnel affiché à partir de la config sauvegardée
-// (baseUrl + user), pour pré-remplir le champ unique de l'écran.
-function linkFromConfig(cfg: AgooConfig | null): string {
-  if (!cfg) return '';
-  return `${cfg.baseUrl.replace(/\/+$/, '')}/${cfg.user}`;
-}
-
-// Le lien reçu ("https://agoo.saitis.net/xxxxx") doit être découpé en
-// baseUrl (origine) + user (segment après le domaine) pour l'API. Un seul
-// champ évite la confusion qui menait à des URL mal formées (ex: le lien
-// complet collé dans "URL du serveur" + l'identifiant recopié dans un
-// second champ "Utilisateur").
-function parseLink(link: string): { baseUrl: string; user: string } | null {
-  let parsed: URL;
-  try {
-    parsed = new URL(link.trim());
-  } catch {
-    return null;
-  }
-  const user = parsed.pathname.replace(/^\/+|\/+$/g, '');
-  if (!user || parsed.protocol !== 'https:') return null;
-  return { baseUrl: parsed.origin, user };
-}
-
 export default function SettingsScreen({
   initial,
   onConnected,
@@ -58,7 +35,9 @@ export default function SettingsScreen({
   const styles = useStyles();
   const [link, setLink] = useState(linkFromConfig(initial));
   const [login, setLogin] = useState(initial?.login ?? '');
-  const [password, setPassword] = useState(initial?.password ?? '');
+  // Champ vide au départ : le mot de passe enregistré n'y est jamais mis
+  // (voir savedPasswordFor). Laissé vide, c'est lui qui est utilisé.
+  const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(message ?? null);
 
@@ -71,7 +50,9 @@ export default function SettingsScreen({
     }
   }, [bioAvailable, initial]);
 
-  const canSubmit = parseLink(link) !== null && login.trim() !== '' && password !== '';
+  const savedPassword = savedPasswordFor(initial, link, login);
+  const canSubmit =
+    parseLink(link) !== null && login.trim() !== '' && (password !== '' || savedPassword !== null);
 
   async function handleSubmit() {
     setError(null);
@@ -82,12 +63,14 @@ export default function SettingsScreen({
       );
       return;
     }
+    const effectivePassword = password !== '' ? password : savedPassword;
+    if (effectivePassword === null) return;
     setBusy(true);
     const cfg: AgooConfig = {
       baseUrl: parsed.baseUrl,
       user: parsed.user,
       login: login.trim(),
-      password,
+      password: effectivePassword,
     };
     const withBiometrics = bioAvailable && useBio;
     let client: AgooClient;
@@ -158,6 +141,7 @@ export default function SettingsScreen({
           />
           <TextField
             label="Mot de passe"
+            placeholder={savedPassword !== null ? 'Mot de passe enregistré' : undefined}
             secret
             textContentType="password"
             autoComplete="current-password"
