@@ -203,7 +203,7 @@ describe('connexion et requêtes', () => {
       withLogin((call) => (call.url === WAKE_URL ? text('', 500) : text('', 502)))
     );
     await client.login();
-    await assert.rejects(client.listResources(''), /réveil a échoué/);
+    await assert.rejects(client.listResources(''), /réveil a échoué \(HTTP 500\)/);
   });
 
   it('reconnexion ratée après le réveil : retour à la connexion (point 3)', async () => {
@@ -838,9 +838,35 @@ describe('sécurité : messages d’erreur', () => {
       return true;
     });
 
-    const asleep = setup(withLogin((c) => (c.url === WAKE_URL ? text('', 500) : text('', 502))));
-    await asleep.client.login();
-    await assert.rejects(asleep.client.listResources(''), assertNoUrl);
+    // Réveil raté : la raison est donnée, mais jamais l'URL.
+    const wakeFailures: [() => Reply, string][] = [
+      [() => text('', 500), 'HTTP 500'],
+      [
+        () => async () => {
+          await sleep(200);
+          return text('ok');
+        },
+        "délai d'attente dépassé",
+      ],
+      [
+        () => {
+          throw new TypeError('Network request failed for https://agoo.example.com/alice');
+        },
+        'connexion impossible',
+      ],
+    ];
+    for (const [wake, reason] of wakeFailures) {
+      const asleep = setup(
+        withLogin((c) => (c.url === WAKE_URL ? wake() : text('', 502))),
+        { requestTimeoutMs: 50 }
+      );
+      await asleep.client.login();
+      await assert.rejects(asleep.client.listResources(''), (e: any) => {
+        assertNoUrl(e);
+        assert.ok(e.message.includes(`réveil a échoué (${reason})`), e.message);
+        return true;
+      });
+    }
 
     const down = setup(withLogin((c) => (c.url === WAKE_URL ? text('ok') : text('', 502))));
     await down.client.login();

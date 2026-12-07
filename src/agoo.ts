@@ -235,8 +235,10 @@ export const BAD_CREDENTIALS_MESSAGE = 'Identifiant ou mot de passe incorrect.';
 export const NETWORK_MESSAGE = 'Connexion au serveur impossible. Vérifie ta connexion internet.';
 export const TIMEOUT_MESSAGE =
   "Le serveur ne répond pas : délai d'attente dépassé. Réessaie plus tard.";
-export const WAKE_FAILED_MESSAGE =
-  'Le serveur est en veille et son réveil a échoué. Réessaie dans quelques minutes.';
+// `reason` : voir wakeInstance (code HTTP, délai dépassé, réseau).
+export function wakeFailedMessage(reason: string): string {
+  return `Le serveur est en veille et son réveil a échoué (${reason}). Réessaie dans quelques minutes.`;
+}
 export const UNAVAILABLE_MESSAGE =
   'Le serveur reste indisponible après plusieurs tentatives. Réessaie dans quelques minutes.';
 export const REDIRECT_REFUSED_MESSAGE =
@@ -441,7 +443,9 @@ export class AgooClient implements AgooApi {
   }
 
   // Tente de réveiller une instance agOO arrêtée (les 502 en sont le signe).
-  private async wakeInstance(): Promise<boolean> {
+  // Renvoie null si le réveil a réussi, sinon la raison de l'échec, pour le
+  // message d'erreur : ni URL ni texte d'erreur système (voir AgooError).
+  private async wakeInstance(): Promise<string | null> {
     try {
       const res = await this.rawFetch(
         'GET',
@@ -450,9 +454,10 @@ export class AgooClient implements AgooApi {
         undefined,
         true
       );
-      return res.ok;
-    } catch {
-      return false;
+      return res.ok ? null : `HTTP ${res.status}`;
+    } catch (e) {
+      // Sans contrôle des redirections, la seule AgooError est le délai.
+      return e instanceof AgooError ? "délai d'attente dépassé" : 'connexion impossible';
     }
   }
 
@@ -495,8 +500,8 @@ export class AgooClient implements AgooApi {
       }
 
       if (status === 502 && attempt < MAX_ATTEMPTS) {
-        const woke = await this.wakeInstance();
-        if (!woke) throw new AgooError(WAKE_FAILED_MESSAGE, { status: 502 });
+        const wakeError = await this.wakeInstance();
+        if (wakeError) throw new AgooError(wakeFailedMessage(wakeError), { status: 502 });
         await delay(this.wakeWaitMs);
         if (!opts.isLogin) {
           // L'instance a redémarré : l'ancien jeton n'est plus valable.
