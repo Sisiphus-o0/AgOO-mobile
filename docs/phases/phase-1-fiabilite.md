@@ -99,7 +99,7 @@ téléphone se font après, avec l'APK (« À tester par toi »).
   - Attendu, à noter sans corriger : `npm audit --omit=dev` passe de 3 à 11 vulnérabilités modérées (npm ne classe pas
     `@react-native/jest-preset` comme outil de développement). Rien de cela n'entre dans l'app.
 
-- [ ] **Lot 3 — La session se renouvelle seule** (audit, point 2)
+- [x] ✅ **Lot 3 — La session se renouvelle seule** (audit, point 2)
   - Sur un 401 hors connexion : **une** reconnexion silencieuse avec le mot de passe en mémoire, puis la requête est rejouée
     **une** fois. Un second 401, ou un mot de passe refusé : session perdue, comme aujourd'hui.
   - **Une seule reconnexion à la fois** : les requêtes simultanées (liste, espace, morceau d'envoi) attendent la même. Une requête
@@ -206,6 +206,17 @@ Début : lundi 07/12/2026, 18:25. Aucun nouveau lot (sauf le 9) après 22:25.
 - Les gestes passent par `userEvent` : `fireEvent.press` attend la fin de l'action lancée, que l'horloge simulée n'amène jamais.
 - Lien invalide : le message « Lien invalide » du formulaire ne peut pas s'afficher (le bouton est désactivé avant). Noté, pas touché.
 - `npm audit --omit=dev` : 11 vulnérabilités modérées, comme annoncé.
+- CI attendue avant le push du lot 3 : verte (Jest tourne aussi sur Node 22).
+
+**Lot 3** (18:42 – 18:54) ✅
+- « Mot de passe refusé » = 401 ou 403 à la reconnexion. Toute autre erreur (réseau, 5xx, page d'un portail Wi-Fi) est passagère :
+  elle s'affiche, la session reste, la requête suivante réessaie.
+- Une opération en plusieurs requêtes (envoi, déplacement) s'arrête aussi à la déconnexion : sans cela, sa requête suivante partait
+  sans jeton, recevait un 401 et se reconnectait.
+- « Non connecté » compte maintenant comme une session perdue : une file dont la session est perdue par une **autre** requête
+  attend la reconnexion au lieu d'échouer (variante du point 1 de l'audit, vue en relisant).
+- Au 4ᵉ 502 de suite, le message est enfin « Le serveur reste indisponible… » : il existait, mais ne pouvait pas s'afficher.
+- Les faux serveurs des tests refusent au-delà d'un nombre de requêtes : une régression qui boucle échoue au lieu de tourner sans fin.
 
 ## Bilan
 

@@ -207,9 +207,15 @@ export const nativeTransfer: FileTransfer = {
   },
 };
 
+// onSessionExpired reçoit le client dont la session est perdue : ce n'est
+// peut-être plus celui de l'app.
 export function createAgooClient(
   cfg: AgooConfig,
-  onSessionExpired: (message: string) => void
+  onSessionExpired: (client: AgooClient, message: string) => void
 ): AgooClient {
-  return new AgooClient(cfg, { transfer: nativeTransfer, onSessionExpired });
+  const client = new AgooClient(cfg, {
+    transfer: nativeTransfer,
+    onSessionExpired: (message) => onSessionExpired(client, message),
+  });
+  return client;
 }

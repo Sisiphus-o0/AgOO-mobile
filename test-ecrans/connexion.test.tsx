@@ -1,8 +1,10 @@
 // Écran de connexion : lien, mot de passe, session expirée.
-import { screen } from '@testing-library/react-native';
+import { act, screen } from '@testing-library/react-native';
+import type { AgooClient } from '../src/agoo';
+import * as files from '../src/files';
 import { CONFIG, LINK, loginCount, server } from './faux-serveur';
 import { hasCredentials, saveCredentials } from './faux-trousseau';
-import { open, press, startApp, startConnected, tap, type } from './outils';
+import { advance, open, press, startApp, startConnected, tap, type } from './outils';
 
 // Tout ce qui est affiché, propriétés comprises.
 function everything(): string {
@@ -17,6 +19,14 @@ async function fill(link: string, login: string, password: string) {
   await type('Lien personnel', link);
   await type('Identifiant', login);
   await type('Mot de passe', password);
+}
+
+// Menu ouvert : se déconnecte, puis se reconnecte au même compte.
+async function signOutAndIn() {
+  await press('Se déconnecter');
+  await fill(LINK, CONFIG.login, CONFIG.password);
+  await press('Se connecter');
+  await screen.findByText('notes.txt');
 }
 
 describe('formulaire', () => {
@@ -95,6 +105,53 @@ describe('compte enregistré', () => {
   it('l’app se connecte seule, une fois', async () => {
     await startConnected();
     expect(loginCount()).toBe(1);
+  });
+
+  it('jeton expiré : renouvelé sans que rien ne se voie', async () => {
+    await startConnected();
+    server.token = 'expiré';
+    await open('Photos');
+    expect(await screen.findByText('plage.jpg')).toBeOnTheScreen();
+    expect(loginCount()).toBe(2);
+  });
+
+  it('réseau coupé pendant la reconnexion : une erreur, pas un retour à la connexion', async () => {
+    await startConnected();
+    server.token = 'expiré';
+    server.intercept = (_method, path) =>
+      path === 'api/login' ? Promise.reject(new TypeError('Network request failed')) : undefined;
+    await open('Photos');
+    expect(await screen.findByText(/Connexion au serveur impossible/)).toBeOnTheScreen();
+    server.intercept = () => undefined;
+    await press('Réessayer');
+    expect(await screen.findByText('plage.jpg')).toBeOnTheScreen();
+  });
+
+  it('une réponse en retard, après déconnexion et reconnexion, ne déconnecte pas', async () => {
+    let late!: (reply: { status: number }) => void;
+    await startConnected();
+    server.intercept = (_method, path) =>
+      path === 'api/usage' ? new Promise((resolve) => (late = resolve)) : undefined;
+    await press('Menu'); // relit l'espace : la réponse se fait attendre
+    server.intercept = () => undefined;
+    await signOutAndIn();
+    const logins = loginCount();
+    await act(async () => late({ status: 401 }));
+    await advance(1_000);
+    expect(screen.getByText('notes.txt')).toBeOnTheScreen();
+    expect(loginCount()).toBe(logins);
+  });
+
+  it('la session perdue d’un ancien client ne déconnecte pas le nouveau', async () => {
+    const create = jest.spyOn(files, 'createAgooClient');
+    await startConnected();
+    const [, onSessionExpired] = create.mock.calls[0];
+    const oldClient: AgooClient = create.mock.results[0].value;
+    await press('Menu');
+    await signOutAndIn();
+    await act(async () => onSessionExpired(oldClient, 'Session expirée'));
+    expect(screen.getByText('notes.txt')).toBeOnTheScreen();
+    expect(screen.queryByText('Session expirée')).toBeNull();
   });
 
   it('session expirée : retour à la connexion, identifiants gardés', async () => {

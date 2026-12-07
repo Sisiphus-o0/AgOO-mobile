@@ -13,6 +13,9 @@ export const CONFIG: AgooConfig = {
   password: 'mot-de-passe-invente',
 };
 
+// Bien plus qu'aucun test n'en fait.
+const MAX_CALLS = 200;
+
 type Reply = { status: number; body?: string };
 
 function item(path: string, isDir: boolean, size: number): ResourceItem {
@@ -32,7 +35,11 @@ type Server = {
   // Contenu des dossiers ('' = racine).
   folders: Record<string, ResourceItem[]>;
   usage: { total: number; used: number };
-  // Toute requête autre que la connexion reçoit un 401.
+  // Jeton accepté : le dernier donné à la connexion. Le changer fait expirer
+  // la session, que l'app renouvelle seule.
+  token: string;
+  // Toute requête autre que la connexion reçoit un 401, même avec un nouveau
+  // jeton : la session est perdue.
   sessionLost: boolean;
   // Réponse choisie par le test ; undefined : la réponse ordinaire.
   intercept: (method: string, path: string) => Reply | Promise<Reply> | undefined;
@@ -48,6 +55,7 @@ function initial(): Server {
       Photos: [remoteFile('Photos/plage.jpg')],
     },
     usage: { total: 1000 * 1024 ** 2, used: 100 * 1024 ** 2 },
+    token: '',
     sessionLost: false,
     intercept: () => undefined,
     calls: [],
@@ -57,13 +65,16 @@ function initial(): Server {
 
 export const server: Server = initial();
 
-function answer(method: string, path: string, body: unknown): Reply | null {
+function answer(method: string, path: string, init: RequestInit): Reply | null {
   if (path === 'api/login') {
-    const { username, password } = JSON.parse(String(body));
+    const { username, password } = JSON.parse(String(init.body));
     const ok = username === CONFIG.login && password === CONFIG.password;
-    return ok ? { status: 200, body: `jeton-${server.calls.length}` } : { status: 403 };
+    if (!ok) return { status: 403 };
+    server.token = `jeton-${server.calls.length}`;
+    return { status: 200, body: server.token };
   }
-  if (server.sessionLost) return { status: 401 };
+  const { 'X-Auth': token } = init.headers as Record<string, string>;
+  if (server.sessionLost || token !== server.token) return { status: 401 };
   if (path === 'api/usage') return { status: 200, body: JSON.stringify(server.usage) };
 
   const resource = /^api\/resources\/(.*?)(\/?)$/.exec(path.split('?')[0]);
@@ -96,7 +107,9 @@ async function fakeFetch(url: string, init: RequestInit = {}) {
   if (!url.startsWith(`${LINK}/`)) refuse(`${method} ${url}`);
   const path = url.slice(LINK.length + 1);
   server.calls.push(`${method} ${path}`);
-  const reply = (await server.intercept(method, path)) ?? answer(method, path, init.body);
+  // Une régression qui tournerait sans fin échoue au lieu de bloquer.
+  if (server.calls.length > MAX_CALLS) refuse('trop de requêtes');
+  const reply = (await server.intercept(method, path)) ?? answer(method, path, init);
   const { status, body = '' } = reply ?? refuse(`${method} ${path}`);
   return {
     status,

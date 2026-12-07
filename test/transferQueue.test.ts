@@ -4,7 +4,14 @@
 // annulations.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { AgooClient, AgooError, type AgooApi, type UploadOptions } from '../src/agoo.ts';
+import {
+  AgooClient,
+  AgooError,
+  type AgooApi,
+  type FetchLike,
+  type FileTransfer,
+  type UploadOptions,
+} from '../src/agoo.ts';
 import {
   accountKey,
   DEMO_ACCOUNT,
@@ -60,6 +67,32 @@ function fakeClient() {
       await tick();
     },
   };
+}
+
+// Vrai client, faux serveur : le client et la file ensemble.
+function realClient(opts: {
+  upload: FileTransfer['upload'];
+  fetch: FetchLike;
+  onSessionExpired?: (message: string) => void;
+}) {
+  let calls = 0;
+  return new AgooClient(
+    { baseUrl: 'https://agoo.example.com', user: 'alice', login: 'alice', password: 'secret' },
+    {
+      transfer: {
+        fileSize: async () => 10,
+        upload: opts.upload,
+        download: async () => ({ status: 500 }),
+      },
+      fetch: async (url, init) => {
+        // Une régression qui tournerait sans fin échoue au lieu de bloquer.
+        calls += 1;
+        if (calls > 100) throw new Error('trop de requêtes');
+        return opts.fetch(url, init);
+      },
+      onSessionExpired: opts.onSessionExpired,
+    }
+  );
 }
 
 function memoryStore(initial: UploadEntry[] = []) {
@@ -408,22 +441,15 @@ describe("file d'envois", () => {
   it('session expirée avec le vrai client : aucun envoi de la file n’échoue', async () => {
     const { queue } = setup();
     const expired: string[] = [];
-    const client = new AgooClient(
-      { baseUrl: 'https://agoo.example.com', user: 'alice', login: 'alice', password: 'secret' },
-      {
-        // Chaque morceau reçoit 401 : la session expire au premier envoi.
-        transfer: {
-          fileSize: async () => 100,
-          upload: async () => ({ status: 401 }),
-          download: async () => ({ status: 200 }),
-        },
-        fetch: async (url) =>
-          url.endsWith('/api/login')
-            ? new Response('jeton', { status: 200 })
-            : new Response('', { status: 201 }), // création TUS
-        onSessionExpired: (message) => expired.push(message),
-      }
-    );
+    const client = realClient({
+      // Chaque morceau reçoit 401 : la session expire au premier envoi.
+      upload: async () => ({ status: 401 }),
+      fetch: async (url) =>
+        url.endsWith('/api/login')
+          ? new Response('jeton', { status: 200 })
+          : new Response('', { status: 201 }), // création TUS
+      onSessionExpired: (message) => expired.push(message),
+    });
     await client.login();
     queue.setClient(client, ACCOUNT);
     ['a.pdf', 'b.pdf', 'c.pdf'].forEach((name) => add(queue, name));
@@ -518,6 +544,78 @@ describe("file d'envois", () => {
     );
     await server.finish();
     assert.equal(notifier.events.at(-1), 'stop');
+  });
+});
+
+describe('session perdue par une autre requête', () => {
+  it('l’envoi en cours aboutit, les suivants attendent la reconnexion', async () => {
+    let listRefused = false;
+    const client = realClient({
+      upload: async () => {
+        // Pendant cet envoi, la lecture d'un dossier perd la session.
+        if (!listRefused) {
+          listRefused = true;
+          await assert.rejects(client.listResources(''));
+        }
+        return { status: 204 };
+      },
+      fetch: async (url) => {
+        if (url.endsWith('/api/login')) return new Response('T1');
+        return new Response('', { status: url.includes('/api/resources/') ? 401 : 201 });
+      },
+    });
+    await client.login();
+    const { queue } = setup();
+    queue.setClient(client, ACCOUNT);
+    for (const name of ['a', 'b', 'c']) add(queue, name);
+    for (let i = 0; i < 20; i++) await tick();
+    // 'a' est parti ; l'app n'a pas encore retiré le client.
+    assert.deepEqual(
+      queue.getSnapshot().entries.map((e) => [e.name, e.state]),
+      [
+        ['b', 'queued'],
+        ['c', 'queued'],
+      ]
+    );
+  });
+});
+
+describe('session renouvelée pendant la file', () => {
+  it('le jeton expire à chaque envoi : la file va au bout, sans échec', async () => {
+    let logins = 0;
+    let valid = '';
+    const accepts = (headers: unknown) => (headers as Record<string, string>)['X-Auth'] === valid;
+    const expired: string[] = [];
+    const client = realClient({
+      upload: async (_url, _file, o) => {
+        const status = accepts(o.headers) ? 204 : 401;
+        // Le jeton qui vient de servir n'est plus valable ensuite.
+        if (status === 204) valid = 'aucun';
+        return { status };
+      },
+      fetch: async (url, init) => {
+        if (url.endsWith('/api/login')) {
+          valid = `T${++logins}`;
+          return new Response(valid);
+        }
+        return new Response('', { status: accepts(init.headers) ? 201 : 401 });
+      },
+      onSessionExpired: (message) => expired.push(message),
+    });
+    await client.login();
+    const { queue, files } = setup();
+    const failures: string[] = [];
+    queue.subscribe(() => {
+      for (const e of queue.getSnapshot().entries) if (e.state === 'failed') failures.push(e.name);
+    });
+    queue.setClient(client, ACCOUNT);
+    for (const name of ['a', 'b', 'c']) add(queue, name);
+    for (let i = 0; i < 20 && states(queue).length > 0; i++) await tick();
+    assert.deepEqual(states(queue), []);
+    assert.deepEqual(failures, []);
+    assert.deepEqual(expired, []);
+    assert.equal(files.discarded.length, 3);
+    assert.equal(logins, 3); // la première, puis une par jeton expiré
   });
 });
 

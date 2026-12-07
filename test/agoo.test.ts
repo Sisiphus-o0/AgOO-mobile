@@ -29,6 +29,8 @@ import {
 const BASE = 'https://agoo.example.com';
 const ROOT = `${BASE}/alice`;
 const WAKE_URL = `${BASE}/cgi-bin/start-fb.cgi`;
+// Bien plus qu'aucun test n'en fait.
+const MAX_CALLS = 100;
 
 type Call = {
   method: string;
@@ -84,6 +86,8 @@ function setup(
       redirect: init.redirect,
     };
     calls.push(call);
+    // Une régression qui tournerait sans fin échoue au lieu de bloquer.
+    if (calls.length > MAX_CALLS) throw new Error('trop de requêtes');
     const reply = handler(call, calls.length - 1);
     if (typeof reply !== 'function') return reply;
     // Réponse lente : abandonnée si le signal du client se déclenche.
@@ -241,6 +245,407 @@ describe('connexion et requêtes', () => {
     );
     await client.login();
     await assert.rejects(client.listResources(''), /délai d'attente dépassé/);
+  });
+});
+
+// Jetons acceptés par le faux serveur : le dernier donné à la connexion,
+// tant que expire() n'a pas été appelé. `login` remplace la réponse à une
+// reconnexion (la première connexion réussit toujours) ; undefined : la
+// réponse ordinaire.
+function sessionServer(
+  opts: { login?: () => Reply | undefined; rest?: (call: Call) => Reply } = {}
+) {
+  let logins = 0;
+  let valid = '';
+  const accepts = (headers: Record<string, string>) => headers['X-Auth'] === valid;
+  const handler: Handler = (call) => {
+    if (call.url === `${ROOT}/api/login`) {
+      logins += 1;
+      const reply = logins > 1 ? opts.login?.() : undefined;
+      if (reply) return reply;
+      valid = `T${logins}`;
+      return text(valid);
+    }
+    if (call.url === WAKE_URL) return text('ok');
+    if (!accepts(call.headers)) return text('', 401);
+    return opts.rest?.(call) ?? json([]);
+  };
+  return {
+    handler,
+    accepts,
+    expire: () => {
+      valid = 'aucun';
+    },
+    logins: () => logins,
+  };
+}
+
+// Réponse en retard : la requête une fois arrivée (asked), elle attend send().
+function lateReply(response: Response) {
+  let arrived!: () => void;
+  let send!: () => void;
+  const asked = new Promise<void>((resolve) => (arrived = resolve));
+  const sent = new Promise<void>((resolve) => (send = resolve));
+  const reply = async () => {
+    arrived();
+    await sent;
+    return response;
+  };
+  return { reply, asked, send };
+}
+
+const networkDown = () => async (): Promise<Response> => {
+  throw new TypeError('Network request failed');
+};
+
+describe('la session se renouvelle seule', () => {
+  it('401 : une reconnexion silencieuse, puis la requête est rejouée', async () => {
+    const server = sessionServer();
+    const { client, calls, expired } = setup(server.handler);
+    await client.login();
+    server.expire();
+    assert.deepEqual(await client.listResources(''), []);
+    assert.equal(server.logins(), 2);
+    assert.deepEqual(
+      calls.map((c) => [c.url.replace(ROOT, ''), c.headers['X-Auth']]),
+      [
+        ['/api/login', undefined],
+        ['/api/resources/', 'T1'],
+        ['/api/login', undefined],
+        ['/api/resources/', 'T2'],
+      ]
+    );
+    assert.deepEqual(expired, []);
+  });
+
+  it('chaque expiration est rattrapée, pas seulement la première', async () => {
+    const server = sessionServer();
+    const { client, expired } = setup(server.handler);
+    await client.login();
+    for (let i = 0; i < 3; i++) {
+      server.expire();
+      await client.listResources('');
+    }
+    assert.equal(server.logins(), 4);
+    assert.deepEqual(expired, []);
+  });
+
+  it('second 401 : session perdue, sans insister', async () => {
+    const { client, calls, expired } = setup(withLogin(() => text('', 401)));
+    await client.login();
+    await assert.rejects(client.listResources(''), isSessionExpiredError);
+    assert.equal(calls.filter((c) => c.url.endsWith('/api/login')).length, 2);
+    assert.equal(calls.length, 4);
+    assert.deepEqual(expired, [SESSION_EXPIRED_MESSAGE]);
+    assert.equal(client.isLoggedIn(), false);
+  });
+
+  for (const status of [401, 403]) {
+    it(`mot de passe refusé (${status}) à la reconnexion : session perdue`, async () => {
+      const server = sessionServer({ login: () => text('', status) });
+      const { client, expired } = setup(server.handler);
+      await client.login();
+      server.expire();
+      await assert.rejects(client.listResources(''), isSessionExpiredError);
+      assert.equal(server.logins(), 2);
+      assert.deepEqual(expired, [SESSION_EXPIRED_MESSAGE]);
+      assert.equal(client.isLoggedIn(), false);
+    });
+  }
+
+  it('requêtes simultanées : une seule reconnexion, toutes rejouées', async () => {
+    const server = sessionServer({
+      rest: (call) => (call.url.endsWith('/api/usage') ? json({ total: 10, used: 1 }) : json([])),
+    });
+    const { client, transferCalls, expired } = setup(server.handler, {
+      transfer: {
+        download: async (_url, _name, headers) => ({
+          status: server.accepts(headers) ? 200 : 401,
+          file: { uri: 'file:///x' },
+        }),
+      },
+    });
+    await client.login();
+    server.expire();
+    await Promise.all([
+      client.listResources(''),
+      client.listResources('Docs'),
+      client.getUsage(),
+      client.downloadFile('a.txt', 'a.txt'),
+    ]);
+    assert.equal(server.logins(), 2);
+    assert.deepEqual(
+      transferCalls.map((c) => c.headers['X-Auth']),
+      ['T1', 'T2']
+    );
+    assert.deepEqual(expired, []);
+  });
+
+  it('requêtes simultanées et mot de passe refusé : une tentative, un seul signalement', async () => {
+    const server = sessionServer({ login: () => text('', 403) });
+    const { client, expired } = setup(server.handler);
+    await client.login();
+    server.expire();
+    const results = await Promise.allSettled([
+      client.listResources(''),
+      client.listResources('Docs'),
+      client.getUsage(),
+    ]);
+    for (const result of results) {
+      assert.ok(result.status === 'rejected' && isSessionExpiredError(result.reason));
+    }
+    assert.equal(server.logins(), 2);
+    assert.deepEqual(expired, [SESSION_EXPIRED_MESSAGE]);
+  });
+
+  it('jeton déjà remplacé entre-temps : rejouée sans reconnexion', async () => {
+    const late = lateReply(text('', 401));
+    const server = sessionServer({
+      rest: (call) =>
+        call.url.endsWith('/Lent/') && call.headers['X-Auth'] === 'T1' ? late.reply : json([]),
+    });
+    const { client, calls, expired } = setup(server.handler);
+    await client.login();
+    const slow = client.listResources('Lent'); // part avec T1
+    server.expire();
+    await client.listResources(''); // reconnexion : T2
+    assert.equal(server.logins(), 2);
+    late.send();
+    assert.deepEqual(await slow, []);
+    assert.equal(server.logins(), 2);
+    assert.equal(calls.at(-1)?.headers['X-Auth'], 'T2');
+    assert.deepEqual(expired, []);
+  });
+
+  it('502 pendant la reconnexion : le serveur est réveillé, puis tout reprend', async () => {
+    const server = sessionServer({
+      login: () => (calls.some((c) => c.url === WAKE_URL) ? undefined : text('', 502)),
+    });
+    const { client, calls, expired } = setup(server.handler);
+    await client.login();
+    server.expire();
+    assert.deepEqual(await client.listResources(''), []);
+    assert.deepEqual(expired, []);
+  });
+});
+
+describe('panne pendant la reconnexion : ce n’est pas une session perdue', () => {
+  // [nom, réponse à la reconnexion, erreur attendue]
+  const failures: [string, () => Reply, (e: AgooError) => boolean][] = [
+    ['réseau coupé', networkDown, (e) => e.network === true && e.message === NETWORK_MESSAGE],
+    ['erreur du serveur', () => text('', 500), (e) => e.status === 500],
+    ['page d’un portail Wi-Fi', () => text('<html>'), (e) => e.status === undefined],
+  ];
+  for (const [name, reply, expected] of failures) {
+    it(`après un 401 : ${name}, puis tout reprend`, async () => {
+      let broken = true;
+      const server = sessionServer({ login: () => (broken ? reply() : undefined) });
+      const { client, expired } = setup(server.handler);
+      await client.login();
+      server.expire();
+      await assert.rejects(
+        client.listResources(''),
+        (e) => e instanceof AgooError && !isSessionExpiredError(e) && expected(e)
+      );
+      assert.deepEqual(expired, []);
+      assert.equal(client.isLoggedIn(), true);
+      broken = false;
+      assert.deepEqual(await client.listResources(''), []);
+      assert.deepEqual(expired, []);
+    });
+
+    it(`après un réveil (502) : ${name}, puis tout reprend`, async () => {
+      let broken = true;
+      const server = sessionServer({
+        login: () => (broken ? reply() : undefined),
+        rest: () => (broken ? text('', 502) : json([])),
+      });
+      const { client, expired } = setup(server.handler);
+      await client.login();
+      await assert.rejects(
+        client.listResources(''),
+        (e) => e instanceof AgooError && !isSessionExpiredError(e) && expected(e)
+      );
+      assert.deepEqual(expired, []);
+      assert.equal(client.isLoggedIn(), true);
+      broken = false;
+      assert.deepEqual(await client.listResources(''), []);
+    });
+  }
+});
+
+describe('après logout(), une réponse en retard ne reconnecte jamais', () => {
+  for (const status of [401, 502]) {
+    it(`réponse ${status} en retard`, async () => {
+      const late = lateReply(text('', status));
+      const { client, calls, expired } = setup(withLogin(() => late.reply));
+      await client.login();
+      const pending = client.listResources('');
+      client.logout();
+      late.send();
+      await assert.rejects(pending, isSessionExpiredError);
+      assert.equal(calls.length, 2); // connexion et liste : ni réveil ni reconnexion
+      assert.deepEqual(expired, []); // l'app s'est déjà déconnectée d'elle-même
+      assert.equal(client.isLoggedIn(), false);
+    });
+  }
+
+  it('déconnexion pendant la reconnexion : le nouveau jeton est jeté', async () => {
+    const late = lateReply(text('T2'));
+    const server = sessionServer({ login: () => late.reply });
+    const { client, calls, expired } = setup(server.handler);
+    await client.login();
+    server.expire();
+    const pending = client.listResources('');
+    await late.asked;
+    client.logout();
+    late.send();
+    await assert.rejects(pending, isSessionExpiredError);
+    assert.equal(client.isLoggedIn(), false);
+    assert.equal(calls.length, 3); // la liste n'est pas rejouée
+    assert.deepEqual(expired, []);
+  });
+
+  it('déconnexion pendant le réveil du serveur : pas de reconnexion', async () => {
+    const late = lateReply(text('ok'));
+    const { client, calls, expired } = setup(
+      withLogin((call) => (call.url === WAKE_URL ? late.reply : text('', 502)))
+    );
+    await client.login();
+    const pending = client.listResources('');
+    await late.asked;
+    client.logout();
+    late.send();
+    await assert.rejects(pending, isSessionExpiredError);
+    assert.equal(calls.at(-1)?.url, WAKE_URL);
+    assert.deepEqual(expired, []);
+  });
+
+  // Une opération en plusieurs requêtes s'arrête à la première qui suit la
+  // déconnexion, au lieu de partir sans jeton puis de se reconnecter.
+  it('déconnexion entre deux morceaux d’un envoi : plus aucune requête', async () => {
+    const server = sessionServer({ rest: () => text('', 201) });
+    const { client, calls, transferCalls } = setup(server.handler, {
+      uploadChunkSize: 10,
+      transfer: {
+        fileSize: async () => 30,
+        upload: async () => {
+          client.logout();
+          return { status: 204 };
+        },
+      },
+    });
+    await client.login();
+    await assert.rejects(client.uploadFile('a.bin', 'file:///x'), isSessionExpiredError);
+    assert.equal(transferCalls.length, 1);
+    assert.equal(calls.length, 2); // connexion et création de l'envoi
+  });
+
+  it('déconnexion pendant la vérification d’un déplacement : rien n’est déplacé', async () => {
+    const { client, calls } = setup(
+      withLogin(() => {
+        client.logout();
+        return text('', 404);
+      })
+    );
+    await client.login();
+    await assert.rejects(client.moveFile('/a.txt', 'Docs'), isSessionExpiredError);
+    assert.equal(calls.length, 2); // connexion et vérification
+  });
+
+  it('une nouvelle connexion, elle, fonctionne', async () => {
+    const server = sessionServer();
+    const { client } = setup(server.handler);
+    await client.login();
+    client.logout();
+    await assert.rejects(client.listResources(''), /Non connecté/);
+    await client.login();
+    server.expire();
+    assert.deepEqual(await client.listResources(''), []);
+    assert.equal(server.logins(), 3);
+  });
+});
+
+describe('session renouvelée pendant un transfert', () => {
+  it('envoi : le morceau refusé est renvoyé, les autres suivent', async () => {
+    const server = sessionServer({ rest: () => text('', 201) });
+    let chunks = 0;
+    const { client, calls, transferCalls, expired } = setup(server.handler, {
+      uploadChunkSize: 10,
+      transfer: {
+        fileSize: async () => 30,
+        upload: async (_url, _file, o) => {
+          chunks += 1;
+          if (chunks === 2) server.expire();
+          return { status: server.accepts(o.headers) ? 204 : 401 };
+        },
+      },
+    });
+    await client.login();
+    await client.uploadFile('a.bin', 'file:///x');
+    assert.deepEqual(
+      transferCalls.map((c) => [c.offset, c.headers['X-Auth']]),
+      [
+        [0, 'T1'],
+        [10, 'T1'],
+        [10, 'T2'],
+        [20, 'T2'],
+      ]
+    );
+    assert.equal(server.logins(), 2);
+    assert.equal(calls.filter((c) => c.method === 'POST' && c.url.includes('/tus/')).length, 1);
+    assert.deepEqual(expired, []);
+  });
+
+  it('envoi : réseau coupé pendant la reconnexion, l’envoi reprend là où il en était', async () => {
+    const server = sessionServer({
+      // Seule la première reconnexion échoue.
+      login: () => (server.logins() === 2 ? networkDown() : undefined),
+      rest: (call) => (call.method === 'HEAD' ? tusHead(10, 20) : text('', 201)),
+    });
+    let chunks = 0;
+    const { client, transferCalls, expired } = setup(server.handler, {
+      uploadChunkSize: 10,
+      transfer: {
+        fileSize: async () => 20,
+        upload: async (_url, _file, o) => {
+          chunks += 1;
+          if (chunks === 2) server.expire();
+          return { status: server.accepts(o.headers) ? 204 : 401 };
+        },
+      },
+    });
+    await client.login();
+    await client.uploadFile('a.bin', 'file:///x');
+    assert.deepEqual(
+      transferCalls.map((c) => c.offset),
+      [0, 10, 10]
+    );
+    assert.deepEqual(expired, []);
+  });
+
+  it('téléchargement : rejoué avec le nouveau jeton', async () => {
+    const server = sessionServer();
+    const { client, transferCalls, expired } = setup(server.handler, {
+      transfer: {
+        download: async (_url, _name, headers) =>
+          server.accepts(headers)
+            ? { status: 200, file: { uri: 'file:///cache/agoo-downloads/a.txt' } }
+            : { status: 401 },
+      },
+    });
+    await client.login();
+    server.expire();
+    assert.equal(
+      (await client.downloadFile('a.txt', 'a.txt')).uri,
+      'file:///cache/agoo-downloads/a.txt'
+    );
+    assert.deepEqual(
+      transferCalls.map((c) => c.headers['X-Auth']),
+      ['T1', 'T2']
+    );
+    assert.equal(server.logins(), 2);
+    assert.deepEqual(expired, []);
   });
 });
 

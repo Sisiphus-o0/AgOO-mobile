@@ -1,7 +1,7 @@
 import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { userMessage, type AgooApi, type AgooClient, type AgooConfig } from './src/agoo';
@@ -100,12 +100,21 @@ export default function App() {
     return () => sub.remove();
   }, [sessionLocked]);
 
-  // Session perdue (jeton expiré, ou reconnexion impossible après le
-  // réveil du serveur) : retour à l'écran de connexion. Les identifiants
-  // restent enregistrés et pré-remplis pour une reconnexion rapide ; le
-  // verrouillage reste actif sur cet écran.
-  function handleSessionExpired(message: string) {
-    setClient(null);
+  // Client en cours, lisible hors du rendu (session perdue, plus bas).
+  const currentClient = useRef<AgooApi | null>(null);
+  function changeClient(next: AgooApi | null) {
+    currentClient.current = next;
+    setClient(next);
+  }
+
+  // Session perdue (le client n'a pas pu la renouveler seul) : retour à
+  // l'écran de connexion. Les identifiants restent enregistrés et
+  // pré-remplis pour une reconnexion rapide ; le verrouillage reste actif
+  // sur cet écran. Celle d'un ancien client (autre compte, reconnexion
+  // depuis) ne compte pas.
+  function handleSessionExpired(from: AgooClient, message: string) {
+    if (from !== currentClient.current) return;
+    changeClient(null);
     setLoginMessage(message);
     setPhase('settings');
   }
@@ -148,7 +157,7 @@ export default function App() {
       await newClient.login();
       uploads.forgetOtherAccounts(accountKey(cfg));
       setIsDemo(false);
-      setClient(newClient);
+      changeClient(newClient);
       setPhase('browser');
     } catch (e: any) {
       setLoginMessage(userMessage(e, 'Connexion impossible.'));
@@ -165,7 +174,7 @@ export default function App() {
     setConfig(cfg);
     setLockEnabled(useBiometrics);
     setIsDemo(false);
-    setClient(newClient);
+    changeClient(newClient);
     setLoginMessage(null);
     setPhase('browser');
   }
@@ -173,13 +182,13 @@ export default function App() {
   function handleDemo() {
     setIsDemo(true);
     setLockEnabled(false);
-    setClient(new MockAgooClient());
+    changeClient(new MockAgooClient());
     setPhase('browser');
   }
 
   async function handleLogout() {
     client?.logout();
-    setClient(null);
+    changeClient(null);
     clearDownloads();
     // Envois en attente annulés (ceux du mode démo seulement en quittant
     // la démo : ceux du compte enregistré attendent sa reconnexion).

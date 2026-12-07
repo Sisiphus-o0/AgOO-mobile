@@ -16,7 +16,7 @@ type Props = {
   // Enregistre les identifiants puis ouvre l'explorateur ; rejette si
   // l'enregistrement échoue (empreinte annulée...).
   onConnected: (cfg: AgooConfig, client: AgooClient, useBiometrics: boolean) => Promise<void>;
-  onSessionExpired: (message: string) => void;
+  onSessionExpired: (client: AgooClient, message: string) => void;
   onDemo: () => void;
   // Message à afficher à l'ouverture (connexion automatique échouée,
   // session expirée...).

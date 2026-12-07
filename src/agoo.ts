@@ -105,9 +105,9 @@ export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
 export type AgooClientOptions = {
   transfer: FileTransfer;
-  // Appelé quand la session est perdue (jeton expiré, ou reconnexion
-  // impossible après le réveil du serveur). Le message est destiné à
-  // l'écran de connexion.
+  // Appelé quand la session est perdue : le serveur refuse le jeton, même
+  // renouvelé, ou le mot de passe. Le message est destiné à l'écran de
+  // connexion.
   onSessionExpired?: (message: string) => void;
   // Injectables pour les tests.
   fetch?: FetchLike;
@@ -345,6 +345,10 @@ type Attempt<T> = { status: number; value: T };
 
 export class AgooClient implements AgooApi {
   private token: string | null = null;
+  // Numéro de la session, changé à chaque fin de session (voir endSession).
+  private session = 0;
+  // Reconnexion en cours, partagée par les requêtes qui en ont besoin.
+  private reconnecting: Promise<void> | null = null;
   private readonly cfg: AgooConfig;
   // Origine du serveur (https://hôte[:port]) : les requêtes qui portent
   // le mot de passe ou le jeton n'en sortent jamais.
@@ -478,25 +482,74 @@ export class AgooClient implements AgooApi {
     }
   }
 
-  private expireSession(message: string): AgooError {
+  // Fin de la session : les requêtes encore en cours ne doivent plus rien
+  // relancer (ni réveil, ni reconnexion), et le jeton d'une reconnexion en
+  // cours sera jeté à son arrivée.
+  private endSession(): void {
+    this.session += 1;
     this.token = null;
+    this.reconnecting = null;
+  }
+
+  // Session perdue : l'app est prévenue, une seule fois.
+  private expireSession(message: string): AgooError {
+    this.endSession();
     this.onSessionExpired?.(message);
     return new AgooError(message, { status: 401, sessionExpired: true });
   }
 
-  // Envoi authentifié avec gestion du réveil sur 502 (jusqu'à
-  // MAX_ATTEMPTS tentatives) et détection d'expiration de session (401).
+  // La session d'une requête est-elle toujours celle en cours ? Sinon
+  // (déconnexion, ou session perdue par une autre requête), l'app le sait
+  // déjà : rien n'est affiché.
+  private checkSession(session: number): void {
+    if (session !== this.session) {
+      throw new AgooError(SESSION_EXPIRED_MESSAGE, { status: 401, sessionExpired: true });
+    }
+  }
+
+  // Nouveau jeton, avec le mot de passe gardé en mémoire : le jeton `used`
+  // d'une requête a expiré (401), ou le serveur vient de redémarrer (502).
+  //  - Jeton déjà remplacé depuis le départ de la requête : rien à faire.
+  //  - Une seule reconnexion à la fois : les requêtes simultanées attendent
+  //    la même.
+  //  - Mot de passe refusé : session perdue (les identifiants enregistrés ne
+  //    sont pas touchés). Toute autre erreur (réseau coupé, serveur en
+  //    panne) est passagère : elle est rapportée telle quelle.
+  private async reconnect(used: string | null, lostMessage: string): Promise<void> {
+    if (this.token !== used) return;
+    const { session } = this;
+    this.reconnecting ??= this.login().finally(() => {
+      if (session === this.session) this.reconnecting = null;
+    });
+    try {
+      await this.reconnecting;
+    } catch (e) {
+      this.checkSession(session);
+      if (e instanceof AgooError && (e.status === 401 || e.status === 403)) {
+        throw this.expireSession(lostMessage);
+      }
+      throw e;
+    }
+  }
+
+  // Envoi authentifié, avec réveil du serveur sur 502 (MAX_ATTEMPTS
+  // tentatives au plus) et reconnexion silencieuse sur 401 (une seule).
   // `send` effectue une tentative avec les en-têtes fournis (X-Auth à
   // jour) : c'est ce qui permet d'appliquer exactement le même traitement
   // aux requêtes fetch, aux envois et aux téléchargements natifs.
   private async withRetries<T>(
-    url: string,
     send: (headers: Record<string, string>) => Promise<Attempt<T>>,
     opts: { headers?: Record<string, string>; isLogin?: boolean; signal?: AbortSignal } = {}
   ): Promise<T> {
-    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      const headers: Record<string, string> = { ...(opts.headers || {}) };
-      if (this.token && !opts.isLogin) headers['X-Auth'] = this.token;
+    const { session } = this;
+    let wakes = 0;
+    let renewed = false;
+    for (;;) {
+      // Une opération en plusieurs requêtes s'arrête à la fin de la session.
+      this.checkSession(session);
+      const token = opts.isLogin ? null : this.ensureAuth();
+      const headers: Record<string, string> = { ...opts.headers };
+      if (token) headers['X-Auth'] = token;
 
       let result: Attempt<T>;
       try {
@@ -511,33 +564,28 @@ export class AgooClient implements AgooApi {
 
       const { status } = result;
       if (status >= 200 && status < 300) return result.value;
+      this.checkSession(session);
 
       if (status === 401 && !opts.isLogin) {
-        throw this.expireSession(SESSION_EXPIRED_MESSAGE);
+        if (renewed) throw this.expireSession(SESSION_EXPIRED_MESSAGE);
+        renewed = true;
+        await this.reconnect(token, SESSION_EXPIRED_MESSAGE);
+        continue;
       }
 
-      if (status === 502 && attempt < MAX_ATTEMPTS) {
+      if (status === 502) {
+        wakes += 1;
+        if (wakes === MAX_ATTEMPTS) throw new AgooError(UNAVAILABLE_MESSAGE, { status });
         const wakeError = await this.wakeInstance();
-        if (wakeError) throw new AgooError(wakeFailedMessage(wakeError), { status: 502 });
+        if (wakeError) throw new AgooError(wakeFailedMessage(wakeError), { status });
         await delay(this.wakeWaitMs);
-        if (!opts.isLogin) {
-          // L'instance a redémarré : l'ancien jeton n'est plus valable.
-          // Si la reconnexion échoue, on ne peut plus rien faire sans
-          // l'utilisateur : retour à l'écran de connexion (les
-          // identifiants enregistrés ne sont pas touchés).
-          try {
-            await this.login();
-          } catch {
-            throw this.expireSession(RELOGIN_FAILED_MESSAGE);
-          }
-        }
+        // L'instance a redémarré : l'ancien jeton n'est plus valable.
+        if (!opts.isLogin) await this.reconnect(token, RELOGIN_FAILED_MESSAGE);
         continue;
       }
 
       throw new AgooError(httpErrorMessage(status, opts.isLogin), { status });
     }
-
-    throw new AgooError(UNAVAILABLE_MESSAGE, { status: 502 });
   }
 
   // Requête d'API classique (fetch).
@@ -547,14 +595,10 @@ export class AgooClient implements AgooApi {
     opts: { headers?: Record<string, string>; body?: BodyInit; isLogin?: boolean } = {}
   ): Promise<Response> {
     const url = `${this.rootUrl()}/${path}`;
-    return this.withRetries(
-      url,
-      async (headers) => {
-        const res = await this.rawFetch(method, url, headers, opts.body);
-        return { status: res.status, value: res };
-      },
-      opts
-    );
+    return this.withRetries(async (headers) => {
+      const res = await this.rawFetch(method, url, headers, opts.body);
+      return { status: res.status, value: res };
+    }, opts);
   }
 
   // Lecture du corps JSON : une réponse illisible devient une AgooError
@@ -567,8 +611,11 @@ export class AgooClient implements AgooApi {
     }
   }
 
-  private ensureAuth(): void {
-    if (!this.token) throw new AgooError('Non connecté : reconnecte-toi.');
+  private ensureAuth(): string {
+    if (!this.token) {
+      throw new AgooError('Non connecté : reconnecte-toi.', { sessionExpired: true });
+    }
+    return this.token;
   }
 
   isLoggedIn(): boolean {
@@ -576,6 +623,7 @@ export class AgooClient implements AgooApi {
   }
 
   async login(): Promise<void> {
+    const { session } = this;
     const res = await this.request('POST', 'api/login', {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -586,12 +634,13 @@ export class AgooClient implements AgooApi {
       isLogin: true,
     });
     const token = (await res.text()).trim();
+    this.checkSession(session);
     if (!isPlausibleToken(token)) throw new AgooError(BAD_LOGIN_RESPONSE_MESSAGE);
     this.token = token;
   }
 
   logout(): void {
-    this.token = null;
+    this.endSession();
   }
 
   async listResources(path: string = ''): Promise<ResourceItem[]> {
@@ -632,11 +681,11 @@ export class AgooClient implements AgooApi {
   }
 
   // Téléchargement natif, traité comme les autres requêtes : réveil du
-  // serveur sur 502 puis nouvelle tentative, session expirée sur 401.
+  // serveur sur 502, reconnexion sur 401, puis nouvelle tentative.
   async downloadFile(path: string, fileName: string): Promise<LocalFile> {
     this.ensureAuth();
     const url = this.rawUrl(path);
-    const file = await this.withRetries(url, async (headers) => {
+    const file = await this.withRetries(async (headers) => {
       const res = await this.transfer.download(url, fileName, headers);
       return { status: res.status, value: res.file };
     });
@@ -782,7 +831,6 @@ export class AgooClient implements AgooApi {
       const start = offset;
       try {
         const reached = await this.withRetries(
-          url,
           async (headers) => {
             const res = await this.transfer.upload(url, localUri, {
               offset: start,
