@@ -8,11 +8,13 @@ export type UsageState =
   | { status: 'error'; message: string }
   | { status: 'ready'; usage: Usage };
 
-// Au-delà de FULL_FRACTION, le cache est considéré plein : le client
-// Python de référence garde une marge de 10 % et refuse un envoi qui la
-// dépasserait. HIGH_FRACTION prévient un peu avant.
+// Marge gardée libre dans le cache par le client Python de référence :
+// il refuse un envoi qui ne tient pas dans les 90 % restants. Au-delà de
+// FULL_FRACTION, le cache est donc considéré plein ; HIGH_FRACTION
+// prévient un peu avant.
+export const CACHE_SAFETY_MARGIN = 0.1;
 export const HIGH_FRACTION = 0.8;
-export const FULL_FRACTION = 0.9;
+export const FULL_FRACTION = 1 - CACHE_SAFETY_MARGIN;
 
 export type MeterLevel = 'ok' | 'high' | 'full';
 
@@ -44,4 +46,20 @@ export function meter(used: number | undefined, total: number | undefined): Mete
     percent: Math.floor(fraction * 100),
     level,
   };
+}
+
+// Place encore utilisable pour des envois dans le cache, en octets, avec
+// la marge du client de référence (même calcul que son temp_put), ou
+// null si l'espace est inconnu.
+export function uploadRoom(usage: Usage | null): number | null {
+  if (!usage || !Number.isFinite(usage.total) || usage.total <= 0) return null;
+  const usable = Math.floor(usage.total * (1 - CACHE_SAFETY_MARGIN));
+  return Math.max(0, usable - usage.used);
+}
+
+// Des fichiers de `bytes` octets tiennent-ils dans le cache ? null si
+// l'espace est inconnu (on ne bloque rien alors).
+export function fitsInCache(usage: Usage | null, bytes: number): boolean | null {
+  const room = uploadRoom(usage);
+  return room === null ? null : bytes <= room;
 }

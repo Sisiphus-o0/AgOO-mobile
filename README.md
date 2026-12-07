@@ -26,7 +26,7 @@ Parcourir ses fichiers, envoyer, télécharger, rappeler depuis l'archive — de
 - **Navigation** dans l'arborescence, tri dossiers d'abord, tirer pour rafraîchir, bouton retour Android pour remonter d'un dossier. L'état de chaque fichier se lit d'un coup d'œil : disponible, **Archivé** (sur SSD, hors ligne) ou **Rappel en cours**.
 - **Menu d'un fichier** en feuille d'actions (bas de l'écran), identique sur iOS et Android.
 - **Apparence claire, sombre ou système** — menu ⋯ › Apparence ; « Système » (par défaut) suit le réglage du téléphone.
-- **Envoi** d'un ou plusieurs fichiers, avec proposition de remplacement si un fichier du même nom existe déjà. Les envois passent par une **file d'attente enregistrée** : ils partent l'un après l'autre, par morceaux, et **reprennent là où ils s'étaient arrêtés** après une coupure réseau ou au prochain lancement de l'app. Avancement affiché en bas de l'écran (voir [Transferts](#transferts)).
+- **Envoi** d'un ou plusieurs fichiers, avec proposition de remplacement si un fichier du même nom existe déjà, et avertissement s'ils ne tiennent pas dans le cache du serveur. Les envois passent par une **file d'attente enregistrée** : ils partent l'un après l'autre, par morceaux, et **reprennent là où ils s'étaient arrêtés** après une coupure réseau ou au prochain lancement de l'app. Avancement affiché en bas de l'écran (voir [Transferts](#transferts)).
 - **Notification Android pendant les transferts** (« Envoi de rapport.pdf », avec l'avancement), pour qu'Android ne coupe pas un long envoi quand l'app passe en arrière-plan.
 - **Téléchargement** puis partage via la feuille de partage native.
 - **Rappel depuis l'archive** des fichiers hors ligne (SSD débranché).
@@ -113,6 +113,8 @@ Le menu ⋯ affiche, sous le compte, l'espace du serveur (`GET /api/usage`, `get
 - **Archive** : le disque SSD des fichiers archivés (`usedArch` / `totalArch`), si le serveur le donne.
 
 Pour chacun : le pourcentage utilisé, une jauge, l'espace utilisé, le total et l'espace libre. La jauge passe à l'ambre à 80 % (« Presque plein ») et au rouge à 90 % (« Plein »). Ce seuil est celui du client Python de référence, qui garde 10 % de marge et refuse au-delà un envoi qui ne tient pas. L'état est toujours écrit, la couleur ne le porte jamais seule. Quand le cache est plein, un bandeau le signale aussi en haut de l'explorateur ; le toucher ouvre le menu.
+
+**Avant un envoi**, l'app relit l'espace et fait le même calcul que le client Python (`temp_put`) : place utilisable = 90 % du cache moins l'espace utilisé. Si les fichiers choisis n'y tiennent pas, une alerte le dit (taille des fichiers, place restante) et propose « Annuler » ou « Envoyer quand même ». Si l'espace est illisible, rien n'est bloqué. Les envois déjà en file ne sont pas comptés : leur taille n'est pas enregistrée.
 
 L'espace est relu à l'arrivée dans l'explorateur, à chaque ouverture du menu, et après un envoi, une suppression ou une synchronisation. Règles et seuils : `src/usage.ts` (testés dans `test/usage.test.ts`) ; jauges : `src/ui/StorageSummary.tsx`. En mode démo, les chiffres sont fictifs et suivent les fichiers de la démo.
 
@@ -249,7 +251,7 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 - [ ] Tester sur téléphone : coupure réseau pendant un envoi, app tuée pendant un envoi, notification Android (13, 14 et 15).
 - [ ] Validation du déplacement de fichiers sur un vrai serveur.
 - [x] Affichage de l'espace sur le serveur (cache et archive), dans le menu ⋯.
-- [ ] Prévenir avant un envoi qui ne tient pas dans le cache (comme le client Python), au lieu de laisser le serveur le refuser.
+- [x] Prévenir avant un envoi qui ne tient pas dans le cache (même calcul que le client Python).
 - [ ] Création de dossiers, renommage.
 - [x] Refonte de l'interface (thème, feuilles d'actions, états des fichiers).
 - [x] Mode sombre (Clair / Sombre / Système).

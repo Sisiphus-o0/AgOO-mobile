@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { formatBytes, parseUsage } from '../src/agoo.ts';
-import { FULL_FRACTION, HIGH_FRACTION, meter } from '../src/usage.ts';
+import { fitsInCache, FULL_FRACTION, HIGH_FRACTION, meter, uploadRoom } from '../src/usage.ts';
 
 const GB = 1024 ** 3;
 
@@ -79,5 +79,27 @@ describe('jauge', () => {
     assert.equal(meter(0, 0), null);
     assert.equal(meter(-1, 100), null);
     assert.equal(meter(NaN, 100), null);
+  });
+});
+
+describe('place pour les envois (marge de 10 % du client de référence)', () => {
+  it('90 % du cache moins ce qui est utilisé', () => {
+    assert.equal(uploadRoom({ total: 1000, used: 400 }), 500);
+    assert.equal(uploadRoom({ total: 1000, used: 900 }), 0);
+    assert.equal(uploadRoom({ total: 1000, used: 950 }), 0);
+  });
+
+  it('un envoi tient s’il ne dépasse pas cette place', () => {
+    const usage = { total: 1000, used: 400 };
+    assert.equal(fitsInCache(usage, 500), true);
+    assert.equal(fitsInCache(usage, 501), false);
+    assert.equal(fitsInCache({ total: 1000, used: 900 }, 1), false);
+    assert.equal(fitsInCache({ total: 1000, used: 900 }, 0), true);
+  });
+
+  it('espace inconnu : on ne bloque rien', () => {
+    assert.equal(uploadRoom(null), null);
+    assert.equal(fitsInCache(null, 10 ** 12), null);
+    assert.equal(fitsInCache({ total: 0, used: 0 }, 1), null);
   });
 });

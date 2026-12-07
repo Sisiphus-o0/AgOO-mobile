@@ -21,12 +21,13 @@ import {
   userMessage,
   type AgooApi,
   type ResourceItem,
+  type Usage,
 } from '../agoo';
-import { discardPickedFile } from '../files';
+import { discardPickedFile, localFileSize } from '../files';
 import { setTransferNotification, requestTransferNotificationPermission } from '../transferNotification';
 import { shouldDeleteRemoteAfterCancel, type TransferQueue } from '../transferQueue';
 import { useUploads, type UploadEntry, type UploadProgress } from '../uploads';
-import { meter, type UsageState } from '../usage';
+import { fitsInCache, meter, uploadRoom, type UsageState } from '../usage';
 import {
   fonts,
   makeStyles,
@@ -82,7 +83,7 @@ const APPEARANCE_OPTIONS: Array<{ value: ThemePreference; icon: SheetAction['ico
 // Durée d'affichage d'une confirmation (« Envoyé », « Rappel demandé »...).
 const DONE_NOTICE_MS = 4000;
 
-type PickedFile = { name: string; uri: string };
+type PickedFile = { name: string; uri: string; size: number };
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n > 1 ? many : one}`;
@@ -454,8 +455,16 @@ export default function BrowserScreen({
   async function handleUpload() {
     const picked = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true, multiple: true });
     if (picked.canceled || !picked.assets?.length) return;
-    const files: PickedFile[] = picked.assets.map((a) => ({ name: a.name, uri: a.uri }));
+    const files: PickedFile[] = picked.assets.map((a) => ({
+      name: a.name,
+      uri: a.uri,
+      size: localFileSize(a.uri) ?? a.size ?? 0,
+    }));
     const folder = path;
+    if (!(await confirmCacheRoom(files))) {
+      discardFiles(files);
+      return;
+    }
     // Android 13+ : autorisation de la notification de transfert, demandée
     // une seule fois.
     await requestTransferNotificationPermission();
@@ -482,6 +491,36 @@ export default function BrowserScreen({
       ],
       { cancelable: true, onDismiss: () => discardFiles(conflicts) }
     );
+  }
+
+  // Place dans le cache du serveur, vérifiée comme le fait le client
+  // Python de référence (10 % gardés en réserve). S'il n'y en a pas assez,
+  // on prévient et l'utilisateur choisit ; si l'espace est inconnu, rien
+  // n'est bloqué.
+  async function confirmCacheRoom(files: PickedFile[]): Promise<boolean> {
+    let current: Usage | null = usage.status === 'ready' ? usage.usage : null;
+    try {
+      const seq = ++usageSeq.current;
+      current = await client.getUsage();
+      if (seq === usageSeq.current) setUsage({ status: 'ready', usage: current });
+    } catch {
+      // Espace illisible : on garde la dernière valeur connue.
+    }
+    const total = files.reduce((sum, f) => sum + f.size, 0);
+    if (fitsInCache(current, total) !== false) return true;
+    const room = uploadRoom(current) ?? 0;
+    const what = files.length > 1 ? `Les ${files.length} fichiers choisis font` : 'Le fichier choisi fait';
+    return new Promise((resolve) => {
+      Alert.alert(
+        'Pas assez de place dans le cache',
+        `${what} ${formatBytes(total)}, mais le cache du serveur n'a plus que ${formatBytes(room)} de libre pour les envois (10 % sont gardés en réserve). L'envoi risque d'être refusé.`,
+        [
+          { text: 'Annuler', style: 'cancel', onPress: () => resolve(false) },
+          { text: 'Envoyer quand même', onPress: () => resolve(true) },
+        ],
+        { cancelable: true, onDismiss: () => resolve(false) }
+      );
+    });
   }
 
   function openUpload(entry: UploadEntry) {

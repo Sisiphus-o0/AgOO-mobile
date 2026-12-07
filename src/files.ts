@@ -112,6 +112,16 @@ function headerValue(headers: Record<string, string> | undefined, name: string):
   return key === undefined ? undefined : headers[key];
 }
 
+// Taille d'un fichier local en octets, ou null s'il est illisible.
+export function localFileSize(uri: string): number | null {
+  try {
+    const file = new File(uri);
+    return file.exists ? file.size : null;
+  } catch {
+    return null;
+  }
+}
+
 // Supprime la copie temporaire d'un fichier choisi pour l'envoi. Ne
 // touche qu'aux fichiers situés dans le cache de l'app, jamais à un
 // fichier original de l'utilisateur.
