@@ -1,4 +1,4 @@
-// Choisir plusieurs fichiers, et les rappeler d'un coup.
+// Choisir plusieurs fichiers, pour les rappeler ou les supprimer d'un coup.
 import { act, screen } from '@testing-library/react-native';
 import { LOCK_AFTER_IDLE_MS } from '../src/lockPolicy';
 import { USAGE_CHECK_MS } from '../src/usage';
@@ -80,11 +80,12 @@ function hangUsage() {
     path === 'api/usage' ? new Promise<never>(() => {}) : undefined;
 }
 
-// Rappels dont le test donne la réponse, l'un après l'autre.
-function holdRecalls() {
+// Requêtes dont le test donne la réponse, l'une après l'autre : rappels (PATCH)
+// ou suppressions (DELETE).
+function holdReplies(heldMethod: 'PATCH' | 'DELETE') {
   const replies: ((reply: { status: number }) => void)[] = [];
   server.intercept = (method) =>
-    method === 'PATCH' ? new Promise((resolve) => replies.push(resolve)) : undefined;
+    method === heldMethod ? new Promise((resolve) => replies.push(resolve)) : undefined;
   const reply = (status: number) => act(async () => replies.at(-1)!({ status }));
   return { replies, reply };
 }
@@ -381,7 +382,7 @@ describe('rappeler', () => {
 
   it('l’avancement se voit, et une seule action à la fois', async () => {
     await startConnected();
-    const { replies, reply } = holdRecalls();
+    const { replies, reply } = holdReplies('PATCH');
     await choose('a.zip', 'b.zip');
     await askRecall();
     await answer('Rappeler');
@@ -455,7 +456,7 @@ describe('quand cela se passe mal', () => {
 
   it('session perdue : retour à la connexion, plus aucune demande', async () => {
     await startConnected();
-    const { reply } = holdRecalls();
+    const { reply } = holdReplies('PATCH');
     await choose('a.zip', 'b.zip', 'c.zip');
     await askRecall();
     await answer('Rappeler');
@@ -470,7 +471,7 @@ describe('quand cela se passe mal', () => {
 
   it('déconnexion au milieu : plus aucune demande, aucun message', async () => {
     await startConnected({ biometric: true });
-    const { reply } = holdRecalls();
+    const { reply } = holdReplies('PATCH');
     await choose('a.zip', 'b.zip', 'c.zip');
     await askRecall();
     await answer('Rappeler');
@@ -488,7 +489,7 @@ describe('quand cela se passe mal', () => {
 
   it('« Annuler » au milieu : le fichier en cours se termine, les autres non', async () => {
     await startConnected();
-    const { reply } = holdRecalls();
+    const { reply } = holdReplies('PATCH');
     await choose('a.zip', 'b.zip', 'c.zip');
     await askRecall();
     await answer('Rappeler');
@@ -514,7 +515,7 @@ describe('quand cela se passe mal', () => {
 
   it('verrouillage au milieu : le rappel continue, et le dit au déverrouillage', async () => {
     await startConnected({ biometric: true });
-    const { reply } = holdRecalls();
+    const { reply } = holdReplies('PATCH');
     await choose('a.zip', 'b.zip');
     await askRecall();
     await answer('Rappeler');
@@ -550,4 +551,256 @@ it('en démo, un film trop gros pour le cache : prévenu', async () => {
   await tap(recallButton());
   await advance(DEMO_REPLY_MS);
   expect(question()?.message).toContain('Pas assez de place');
+});
+
+describe('supprimer', () => {
+  const deleteButton = () => screen.getByRole('button', { name: /^Supprimer \d+ fichier/ });
+  const deleted = () =>
+    server.calls
+      .filter((c) => c.startsWith('DELETE'))
+      .map((c) => decodeURIComponent(c.slice('DELETE api/resources/'.length)));
+
+  async function askDelete() {
+    await tap(deleteButton());
+    await advance(0);
+  }
+
+  // Ce fichier est devenu un dossier sur le serveur, et la liste est relue.
+  async function turnIntoFolder(name: string) {
+    server.folders[''] = server.folders[''].map((i) => (i.name === name ? remoteFolder(name) : i));
+    await refresh();
+  }
+
+  it('une question destructive, qui nomme les fichiers', async () => {
+    await startConnected();
+    await choose('a.zip', 'notes.txt');
+    await askDelete();
+    expect(question()).toEqual({
+      title: 'Supprimer 2 fichiers ?',
+      message: '« a.zip » et « notes.txt » seront supprimés définitivement du serveur.',
+      answers: ['Annuler', 'Supprimer'],
+    });
+  });
+
+  it('un seul fichier : au singulier', async () => {
+    await startConnected();
+    await choose('a.zip');
+    await askDelete();
+    expect(question()).toMatchObject({
+      title: 'Supprimer 1 fichier ?',
+      message: '« a.zip » sera supprimé définitivement du serveur.',
+    });
+  });
+
+  it.each([
+    [5, '« z1 », « z2 », « z3 », « z4 » et « z5 » seront'],
+    [6, '« z1 », « z2 », « z3 », « z4 », « z5 » et 1 autre seront'],
+    [17, '« z1 », « z2 », « z3 », « z4 », « z5 » et 12 autres seront'],
+  ])('%i fichiers : les cinq premiers noms, et le nombre des autres', async (n, message) => {
+    const names = Array.from({ length: n }, (_, i) => `z${i + 1}`);
+    server.folders[''] = [...names.map((name) => remoteFile(name)), remoteFile('notes.txt')];
+    await startConnected();
+    await chooseAll();
+    await open('notes.txt'); // sauf lui
+    await askDelete();
+    expect(question()?.title).toBe(`Supprimer ${n} fichiers ?`);
+    expect(question()?.message).toContain(message);
+    await answer('Supprimer');
+    await advance(0);
+    // Les requêtes, une à une : ce que la question annonçait, rien d'autre.
+    expect(deleted()).toEqual(names);
+  });
+
+  it('réussite : confirmée, le dossier et l’espace relus', async () => {
+    await startConnected();
+    await choose('a.zip', 'notes.txt');
+    await askDelete();
+    const before = server.calls.length;
+    await answer('Supprimer');
+    await advance(0);
+    expect(server.calls.slice(before)).toEqual([
+      'DELETE api/resources/a.zip',
+      'DELETE api/resources/notes.txt',
+      'GET api/usage',
+      'GET api/resources/',
+    ]);
+    expect(screen.getByText('2 fichiers supprimés.')).toBeOnTheScreen();
+    expect(screen.queryByText('a.zip')).toBeNull();
+    expect(screen.getByText('b.zip')).toBeOnTheScreen();
+    expect(boxes()).toEqual([]);
+  });
+
+  it('refusée : aucune requête, le choix reste', async () => {
+    await startConnected();
+    await choose('a.zip', 'b.zip');
+    await askDelete();
+    await answer('Annuler');
+    expect(deleted()).toEqual([]);
+    expect(chosen()).toEqual(['a.zip', 'b.zip']);
+  });
+
+  it('verrouillage pendant la question : aucune requête', async () => {
+    await startConnected({ biometric: true });
+    await choose('a.zip', 'b.zip');
+    await askDelete();
+    await lock();
+    expect(question()).toBeNull();
+    await unlock();
+    expect(question()).toBeNull();
+    expect(deleted()).toEqual([]);
+  });
+
+  it('rien de choisi : bouton éteint', async () => {
+    await startConnected();
+    await startFromMenu();
+    expect(deleteButton()).toBeDisabled();
+  });
+
+  it('liste changée pendant la question : ni plus, ni moins que l’annoncé', async () => {
+    await startConnected();
+    await chooseAll();
+    await askDelete();
+    expect(question()?.title).toBe('Supprimer 5 fichiers ?');
+    // Un fichier de plus, et un qui n'est plus là.
+    server.folders[''] = [
+      ...server.folders[''].filter((i) => i.name !== 'b.zip'),
+      remoteFile('nouveau.txt'),
+    ];
+    await refresh();
+    expect(question()?.title).toBe('Supprimer 5 fichiers ?');
+    await answer('Supprimer');
+    await advance(0);
+    expect(deleted()).toEqual(['a.zip', 'b.zip', 'c.zip', 'en-cours.zip', 'notes.txt']);
+    expect(screen.getByText('nouveau.txt')).toBeOnTheScreen();
+  });
+
+  it('un fichier devenu dossier pendant la question : aucune requête pour lui', async () => {
+    await startConnected();
+    await choose('a.zip', 'b.zip');
+    await askDelete();
+    await turnIntoFolder('a.zip');
+    await answer('Supprimer');
+    await advance(0);
+    expect(deleted()).toEqual(['b.zip']);
+    expect(question()?.message).toBe(
+      "1 fichier supprimé sur 2. « a.zip » n'est pas un fichier de ce dossier."
+    );
+  });
+
+  it('devenu dossier au milieu de la suppression : pareil', async () => {
+    await startConnected();
+    const { reply } = holdReplies('DELETE');
+    await choose('a.zip', 'b.zip');
+    await askDelete();
+    await answer('Supprimer');
+    await turnIntoFolder('b.zip');
+    await reply(200);
+    await advance(0);
+    expect(deleted()).toEqual(['a.zip']);
+  });
+
+  // Réponses qu'un serveur ne devrait jamais donner : la suppression d'un de
+  // ces chemins effacerait tout un dossier.
+  it.each(['/', '', '//', 'Photos', '//Photos/', '/Photos/plage.jpg', '/Photos/../a.zip'])(
+    'fichier annoncé au chemin « %s » : aucune requête',
+    async (path) => {
+      server.folders[''].push({ ...remoteFile('bizarre'), path });
+      await startConnected();
+      await choose('bizarre');
+      await askDelete();
+      await answer('Supprimer');
+      await advance(0);
+      expect(deleted()).toEqual([]);
+      expect(question()?.title).toBe("Tous les fichiers n'ont pas été supprimés");
+    }
+  );
+
+  it('déjà absent du serveur (404) : compte comme supprimé', async () => {
+    await startConnected();
+    server.intercept = (method, path) =>
+      method === 'DELETE' && path.includes('a.zip') ? { status: 404 } : undefined;
+    await choose('a.zip', 'b.zip');
+    await askDelete();
+    await answer('Supprimer');
+    await advance(0);
+    expect(question()).toBeNull();
+    expect(screen.getByText('2 fichiers supprimés.')).toBeOnTheScreen();
+  });
+
+  it('un fichier refusé : les autres sont supprimés, lui reste choisi', async () => {
+    await startConnected();
+    server.intercept = (method, path) =>
+      method === 'DELETE' && path.includes('b.zip') ? { status: 403 } : undefined;
+    await choose('a.zip', 'b.zip', 'c.zip');
+    await askDelete();
+    await answer('Supprimer');
+    await advance(0);
+    expect(deleted()).toEqual(['a.zip', 'b.zip', 'c.zip']);
+    expect(question()?.title).toBe("Tous les fichiers n'ont pas été supprimés");
+    expect(question()?.message).toContain('2 fichiers supprimés sur 3.');
+    await answer('OK');
+    expect(chosen()).toEqual(['b.zip']);
+    expect(screen.queryByText('a.zip')).toBeNull();
+  });
+
+  it('coupure au milieu : tout s’arrête, le reste est encore choisi', async () => {
+    await startConnected();
+    const { reply } = holdReplies('DELETE');
+    await choose('a.zip', 'b.zip', 'c.zip');
+    await askDelete();
+    await answer('Supprimer');
+    expect(screen.getByText('Suppression de fichiers : 1 sur 3')).toBeOnTheScreen();
+    await reply(200);
+    expect(screen.getByText('Suppression de fichiers : 2 sur 3')).toBeOnTheScreen();
+    server.intercept = () => Promise.reject(new TypeError('Network request failed'));
+    await reply(503);
+    await advance(0);
+    expect(deleted()).toEqual(['a.zip', 'b.zip']);
+    expect(question()?.message).toContain('1 fichier supprimé sur 3.');
+    await answer('OK');
+    expect(chosen()).toEqual(['b.zip', 'c.zip']);
+  });
+
+  it('« Annuler » au milieu : les suivants ne sont pas supprimés', async () => {
+    await startConnected();
+    const { reply } = holdReplies('DELETE');
+    await choose('a.zip', 'b.zip', 'c.zip');
+    await askDelete();
+    await answer('Supprimer');
+    await press('Annuler');
+    await reply(200);
+    await advance(0);
+    expect(deleted()).toEqual(['a.zip']);
+    expect(screen.getByText('Arrêté : 1 fichier supprimé sur 3.')).toBeOnTheScreen();
+  });
+
+  it('déconnexion au milieu : plus aucune suppression', async () => {
+    await startConnected({ biometric: true });
+    const { reply } = holdReplies('DELETE');
+    await choose('a.zip', 'b.zip');
+    await askDelete();
+    await answer('Supprimer');
+    await lock();
+    await press('Se déconnecter');
+    await answer('Se déconnecter');
+    await advance(0);
+    const before = server.calls.length;
+    await reply(200);
+    await advance(1_000);
+    expect(server.calls.slice(before)).toEqual([]);
+    expect(deleted()).toEqual(['a.zip']);
+  });
+
+  it('en démo aussi', async () => {
+    await startDemo();
+    await open('Photos');
+    await choose('Été 1.jpg', 'Noël 2.jpg');
+    await askDelete();
+    await answer('Supprimer');
+    await advance(DEMO_REPLY_MS * 2);
+    expect(screen.queryByText('Été 1.jpg')).toBeNull();
+    expect(screen.queryByText('Noël 2.jpg')).toBeNull();
+    expect(screen.getByText('Été 2.jpg')).toBeOnTheScreen();
+    expect(server.calls).toEqual([]);
+  });
 });

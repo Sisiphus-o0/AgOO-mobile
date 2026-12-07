@@ -17,10 +17,11 @@ export default function SelectionBar({ actions, busy }: Props) {
   const styles = useStyles();
   return (
     <View style={styles.bar}>
-      {actions.map(({ label, icon, files, run }) => {
+      {actions.map(({ label, icon, files, destructive, run }) => {
         const n = files.length;
         const disabled = busy || n === 0;
-        const color = disabled ? colors.muted : colors.petrol;
+        const tint = destructive ? colors.danger : colors.petrol;
+        const color = disabled ? colors.muted : tint;
         return (
           <Pressable
             key={label}

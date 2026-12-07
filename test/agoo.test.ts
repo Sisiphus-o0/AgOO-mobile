@@ -1712,6 +1712,27 @@ function redirect(location: string, status = 302): Response {
   return new Response(null, { status, headers: { Location: location } });
 }
 
+describe('suppression', () => {
+  it('une requête, sur ce fichier', async () => {
+    const { client, calls } = setup(withLogin(() => text('')));
+    await client.login();
+    await client.deleteFile('/Docs/été 1.txt');
+    assert.deepEqual(
+      calls.slice(1).map((c) => `${c.method} ${c.url}`),
+      [`DELETE ${ROOT}/api/resources/Docs/%C3%A9t%C3%A9%201.txt`]
+    );
+  });
+
+  for (const path of ['', '/', '//']) {
+    it(`chemin « ${path} » (la racine) : refusé, aucune requête`, async () => {
+      const { client, calls } = setup(withLogin(() => text('')));
+      await client.login();
+      await assert.rejects(client.deleteFile(path), (e) => e instanceof AgooError);
+      assert.equal(calls.length, 1);
+    });
+  }
+});
+
 describe('sécurité : messages d’erreur', () => {
   // Le lien personnel (serveur + espace) ne doit apparaître dans aucun
   // message montré à l'utilisateur.

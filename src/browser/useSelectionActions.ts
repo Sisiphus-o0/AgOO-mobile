@@ -1,17 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
 import { BackHandler } from 'react-native';
-import { isSessionExpiredError, type AgooApi, type ResourceItem } from '../agoo';
+import {
+  AgooError,
+  isInFolder,
+  isSamePath,
+  isSessionExpiredError,
+  type AgooApi,
+  type ResourceItem,
+} from '../agoo';
 import { runBatch } from '../batch';
 import { fileState } from '../folderView';
 import type { Sheets } from '../sheets';
 import type { IconName } from '../ui/Button';
 import {
+  DELETE_TEXTS,
+  deleteQuestion,
   describeIncomplete,
   RECALL_TEXTS,
   recallQuestion,
   type BatchTexts,
 } from './selectionTexts';
 import type { MeasureRoom } from './useCacheRoom';
+import type { useFolder } from './useFolder';
 import type { Selection } from './useSelection';
 
 // Bouton du bas de l'écran : ce qu'il fait, et de combien de fichiers.
@@ -19,6 +29,7 @@ export type SelectionAction = {
   label: string;
   icon: IconName;
   files: ResourceItem[];
+  destructive?: boolean;
   run: () => void;
 };
 
@@ -27,15 +38,25 @@ type Options = {
   sheets: Sheets;
   selection: Selection;
   measureRoom: MeasureRoom;
-  // Dossier affiché au moment de l'appel.
-  currentPath: () => string;
-  folderChanged: (folder: string) => void;
+  folder: ReturnType<typeof useFolder>;
+  refreshUsage: () => void;
   onDone: (message: string) => void;
 };
 
+// Dernière vérification avant de supprimer : un fichier, directement dans le
+// dossier où il a été choisi. Jamais un dossier (d'après son choix ou la
+// dernière liste lue) ni la racine (un chemin vide) : tout leur contenu
+// partirait avec.
+function checkDeletable(file: ResourceItem, folder: string, latest: ResourceItem[]): void {
+  const isFolderNow = latest.some((item) => item.isDir && isSamePath(item.path, file.path));
+  if (file.isDir || isFolderNow || !isInFolder(file.path, folder)) {
+    throw new AgooError(`« ${file.name} » n'est pas un fichier de ce dossier.`);
+  }
+}
+
 // Actions sur les fichiers choisis, une seule à la fois.
 export function useSelectionActions(options: Options) {
-  const { client, sheets, selection, measureRoom, currentPath, folderChanged, onDone } = options;
+  const { client, sheets, selection, measureRoom, folder, refreshUsage, onDone } = options;
   // Action en cours, question qui la précède comprise.
   const busy = useRef(false);
   const abort = useRef<AbortController | null>(null);
@@ -75,13 +96,13 @@ export function useSelectionActions(options: Options) {
   }
 
   // Fait l'action sur chaque fichier, dit ce qu'il en est, puis relit le
-  // dossier.
+  // dossier et l'espace.
   async function runAll(
     texts: BatchTexts,
     files: ResourceItem[],
     action: (file: ResourceItem) => Promise<void>
   ) {
-    const folder = currentPath();
+    const path = folder.currentPath();
     const controller = new AbortController();
     abort.current = controller;
     selection.keep(files);
@@ -102,7 +123,8 @@ export function useSelectionActions(options: Options) {
     } else {
       onDone([`${texts.count(done.length)}.`, texts.next].filter(Boolean).join(' '));
     }
-    folderChanged(folder);
+    refreshUsage();
+    folder.folderChanged(path);
   }
 
   const archived = selection.items.filter((item) => fileState(item) === 'archived');
@@ -117,12 +139,35 @@ export function useSelectionActions(options: Options) {
     await runAll(RECALL_TEXTS, files, (file) => client.requestUnarchive(file.path));
   }
 
+  // Supprime exactement les fichiers annoncés par la question.
+  async function remove() {
+    const files = selection.items;
+    const path = folder.currentPath();
+    if (!(await sheets.ask(deleteQuestion(files)))) return;
+    await runAll(DELETE_TEXTS, files, async (file) => {
+      checkDeletable(file, path, folder.currentItems());
+      try {
+        await client.deleteFile(file.path);
+      } catch (e) {
+        // Déjà absent du serveur : c'est ce qu'on voulait.
+        if (!(e instanceof AgooError && e.status === 404)) throw e;
+      }
+    });
+  }
+
   const actions: SelectionAction[] = [
     {
       label: 'Rappeler',
       icon: 'arrow-undo-outline',
       files: archived,
       run: () => oneAtATime(recall),
+    },
+    {
+      label: 'Supprimer',
+      icon: 'trash-outline',
+      destructive: true,
+      files: selection.items,
+      run: () => oneAtATime(remove),
     },
   ];
 

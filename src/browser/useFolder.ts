@@ -18,6 +18,8 @@ export function useFolder(client: AgooApi, onRead: () => void) {
   // contenu d'un autre dossier que le dossier en cours.
   const pathRef = useRef(path);
   const loadSeq = useRef(0);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
   const onReadRef = useRef(onRead);
   onReadRef.current = onRead;
   // Contenu des derniers dossiers ouverts : affiché aussitôt quand on y
@@ -123,7 +125,9 @@ export function useFolder(client: AgooApi, onRead: () => void) {
     folderChanged,
     allFoldersChanged,
     forget,
-    // Dossier affiché au moment de l'appel, même dans une action déjà lancée.
+    // Dossier affiché au moment de l'appel, et son contenu, même dans une
+    // action déjà lancée.
     currentPath: () => pathRef.current,
+    currentItems: () => itemsRef.current,
   };
 }

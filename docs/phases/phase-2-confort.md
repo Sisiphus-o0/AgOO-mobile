@@ -115,7 +115,7 @@ téléphone, ce que des tests ne peuvent qu'imiter. Il est à part, pour ne rien
   - Tests : entrer et sortir de chaque façon ; « Tout sélectionner » avec un filtre ; fichier disparu ; réussite, échec d'un seul, arrêt
     sur coupure, déconnexion au milieu ; verrouillage pendant la question ; rien de choisi.
 
-- [ ] **Lot 4 — Supprimer la sélection** (demande le lot 3 ✅)
+- [x] **Lot 4 ✅ — Supprimer la sélection** (demande le lot 3 ✅)
   - Une question, destructive : le nombre, les cinq premiers noms et « et 12 autres », et que c'est définitif. Au verrouillage, elle vaut
     « Annuler ».
   - Ce qui est supprimé est **exactement** la liste annoncée par la question, figée à ce moment-là : ni plus, même si la liste change
@@ -213,6 +213,11 @@ Quand tu pourras, avec l'APK de la CI (onglet **Actions › APK Android**). Rien
   lui, la laisse finir, comme pour un envoi. Après un rappel, les fichiers choisis qui n'étaient pas archivés ne le sont plus.
 - Vu dans le code de React Native : si l'appui long n'était plus géré une fois le choix commencé, relever le doigt décocherait le fichier. Les
   tests ne le reproduisent pas, un commentaire le dit dans `BrowserScreen.tsx`. À vérifier sur un téléphone.
+
+**Lot 4** (22:44 – 22:52) ✅
+- Avant chaque requête, le fichier est revérifié : pas un dossier d'après la liste où il a été choisi ni d'après la dernière lue, et directement
+  dans le dossier affiché. Un « fichier » annoncé par le serveur au chemin « / » (la racine) est donc refusé.
+- Vu par la relecture : la suppression d'un seul fichier n'avait pas cette dernière garde. `deleteFile` refuse maintenant lui-même la racine.
 
 ## Bilan
 

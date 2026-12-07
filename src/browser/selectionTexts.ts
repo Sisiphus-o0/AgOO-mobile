@@ -24,6 +24,12 @@ export const RECALL_TEXTS: BatchTexts = {
   incomplete: "Tous les rappels n'ont pas été demandés",
 };
 
+export const DELETE_TEXTS: BatchTexts = {
+  doing: 'Suppression de fichiers',
+  count: (n) => plural(n, 'fichier supprimé', 'fichiers supprimés'),
+  incomplete: "Tous les fichiers n'ont pas été supprimés",
+};
+
 export function selectionTitle(n: number): string {
   return n === 0 ? 'Choisis des fichiers' : plural(n, 'fichier choisi', 'fichiers choisis');
 }
@@ -56,6 +62,27 @@ export function recallQuestion(
     title: `Rappeler ${plural(files.length, 'fichier', 'fichiers')} ?`,
     message: parts.join('\n\n'),
     accept: { label: 'Rappeler', icon: 'arrow-undo-outline' },
+  };
+}
+
+// Noms donnés par une question ; les autres sont seulement comptés.
+const NAMED_FILES = 5;
+
+// « a », « b » et « c » ; ou : « a », « b », « c », « d », « e » et 12 autres
+function listNames(files: ResourceItem[]): string {
+  const parts = files.slice(0, NAMED_FILES).map((file) => `« ${file.name} »`);
+  const others = files.length - parts.length;
+  if (others > 0) parts.push(plural(others, 'autre', 'autres'));
+  const last = parts.pop();
+  return parts.length > 0 ? `${parts.join(', ')} et ${last}` : `${last}`;
+}
+
+export function deleteQuestion(files: ResourceItem[]): Question {
+  const fate = files.length === 1 ? 'sera supprimé' : 'seront supprimés';
+  return {
+    title: `Supprimer ${plural(files.length, 'fichier', 'fichiers')} ?`,
+    message: `${listNames(files)} ${fate} définitivement du serveur.`,
+    accept: { label: 'Supprimer', icon: 'trash-outline', destructive: true },
   };
 }
 

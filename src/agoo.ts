@@ -152,10 +152,14 @@ export function pathSegments(path: string): string[] {
   return path.split('/').filter(Boolean);
 }
 
+export function isSamePath(a: string, b: string): boolean {
+  return pathSegments(a).join('/') === pathSegments(b).join('/');
+}
+
 // Le fichier est-il directement dans ce dossier ('' ou '/' = racine) ?
 export function isInFolder(filePath: string, folder: string): boolean {
   const file = pathSegments(filePath);
-  return file.length > 0 && file.slice(0, -1).join('/') === pathSegments(folder).join('/');
+  return file.length > 0 && isSamePath(file.slice(0, -1).join('/'), folder);
 }
 
 // Chemin distant encodé segment par segment. « . » et « .. » sont
@@ -734,7 +738,10 @@ export class AgooClient implements AgooApi {
 
   async deleteFile(path: string): Promise<void> {
     this.ensureAuth();
-    await this.request('DELETE', `api/resources/${encodePath(path)}`);
+    const target = encodePath(path);
+    // Un chemin vide désignerait la racine : tout l'espace serait effacé.
+    if (!target) throw new AgooError(`Chemin invalide : ${path}`);
+    await this.request('DELETE', `api/resources/${target}`);
   }
 
   // Déclenche une synchronisation (archivage des fichiers déposés,

@@ -117,8 +117,8 @@ export default function BrowserScreen({
     sheets,
     selection,
     measureRoom,
-    currentPath: folder.currentPath,
-    folderChanged,
+    folder,
+    refreshUsage,
     onDone: setDone,
   });
 
