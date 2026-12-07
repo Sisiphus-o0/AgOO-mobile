@@ -21,21 +21,28 @@
     "react-native-safe-area-context": "~5.7.0"
   },
   "devDependencies": {
+    "@react-native/jest-preset": "^0.86.3",
+    "@testing-library/react-native": "^14.1.1",
+    "@types/jest": "^29.5.14",
     "@types/node": "^22.20.7",
     "@types/react": "~19.2.2",
     "eslint": "^9.39.5",
     "eslint-config-expo": "~57.0.2",
     "eslint-config-prettier": "^10.1.9",
     "eslint-plugin-prettier": "^5.5.7",
+    "jest": "^29.7.0",
+    "jest-expo": "~57.0.6",
     "prettier": "^3.10.2",
+    "test-renderer": "~1.2.0",
     "typescript": "~6.0.3"
   },
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p test",
-    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test --test-reporter=spec test/*.test.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test && tsc --noEmit -p test-ecrans",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test --test-reporter=spec test/*.test.ts && npm run test:ecrans",
+    "test:ecrans": "jest --ci",
     "test:client": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test --test-reporter=spec test/agoo.test.ts",
     "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix"

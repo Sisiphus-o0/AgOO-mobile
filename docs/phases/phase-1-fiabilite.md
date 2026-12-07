@@ -79,7 +79,7 @@ téléphone se font après, avec l'APK (« À tester par toi »).
   - Tests : aucune requête envoyée vers le même dossier, sous toutes ses écritures ; nom déjà pris refusé ; autre dossier, la même
     requête qu'aujourd'hui.
 
-- [ ] **Lot 2 — Des tests d'écran**
+- [x] ✅ **Lot 2 — Des tests d'écran**
   - Essayé le 07/12 hors du dépôt, ça marche : l'app entière s'affiche, passe en démo et ouvre le menu d'un fichier, en 6 s.
     En `devDependencies` : `jest@^29.7`, `jest-expo@~57.0.6`, `@testing-library/react-native@^14.1`, `test-renderer@~1.2.0` (la
     version pour React 19.2, **pas** 1.3), `@react-native/jest-preset@^0.86.3`, `@types/jest@^29`.
@@ -196,6 +196,16 @@ Début : lundi 07/12/2026, 18:25. Aucun nouveau lot (sauf le 9) après 22:25.
 - Le test existant de la requête de déplacement répond maintenant 404 au `stat` qui la précède ; l'URL comparée est la même.
 - Le message de la démo pour un nom déjà pris devient celui du vrai client (« Un élément du même nom… »).
 - L'écran (bouton désactivé) et la démo sont testés au lot 2, qui apporte de quoi le faire.
+
+**Lot 2** (18:31 – 18:41) ✅
+- 40 tests d'écran, en 1,5 s (5,5 s sans cache) : connexion, explorateur, verrouillage, envois. Essayés contre des régressions
+  introduites exprès (bouton réactivé, mot de passe pré-rempli, feuille laissée ouverte au verrouillage…) : chacune est vue.
+- Écarts à l'annexe : `react-native-safe-area-context` est simulé une fois pour toutes (`setupFilesAfterEnv`) ; le trousseau, le
+  disque et le serveur sont de vrais faux en mémoire, pour que les lots suivants s'en servent.
+- Une requête vers une adresse non prévue fait échouer le test : aucun test ne peut joindre un vrai serveur.
+- Les gestes passent par `userEvent` : `fireEvent.press` attend la fin de l'action lancée, que l'horloge simulée n'amène jamais.
+- Lien invalide : le message « Lien invalide » du formulaire ne peut pas s'afficher (le bouton est désactivé avant). Noté, pas touché.
+- `npm audit --omit=dev` : 11 vulnérabilités modérées, comme annoncé.
 
 ## Bilan
 
