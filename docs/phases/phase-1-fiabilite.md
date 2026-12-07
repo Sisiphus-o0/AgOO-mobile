@@ -132,7 +132,7 @@ téléphone se font après, avec l'APK (« À tester par toi »).
     le déverrouillage.
   - Tests : avancement, taille inconnue, annulation avant, pendant et après ; reconnexion (lot 3) ; verrouillage.
 
-- [ ] **Lot 6 — La synchronisation dit quand elle est finie**
+- [x] ✅ **Lot 6 — La synchronisation dit quand elle est finie**
   - Le client de référence lit `_sgbdb/finished.<identifiant>` (`api/raw/…`) : absent (404), le travail continue ; `Status: 0`, réussi ;
     un autre nombre, échec. `synchronize()` rend l'identifiant, une nouvelle méthode lit l'état.
   - Suivi **toutes les 30 s, app au premier plan, 30 min au plus** ; une nouvelle synchronisation remplace le suivi précédent ; la
@@ -237,6 +237,14 @@ Début : lundi 07/12/2026, 18:25. Aucun nouveau lot (sauf le 9) après 22:25.
   qu'au retour, la feuille se serait ouverte avant.
 - Nouveaux modules : `src/download.ts` (la logique, testée avec Node) et `src/downloads.ts` (le branchement).
 - La démo simule un téléchargement de 3 s, pour pouvoir l'annuler.
+
+**Lot 6** (19:10 – 19:15) ✅
+- Une réponse illisible vaut « pas encore finie » : le fichier de résultat peut être en cours d'écriture. Le client de référence y voit
+  un échec (code 255) ; ici, mieux vaut se taire que d'annoncer un faux échec.
+- Les lectures du suivi ne réveillent pas le serveur **et** ne renouvellent pas la session : se reconnecter pourrait le réveiller. Si
+  le jeton expire, le suivi réessaie 30 s plus tard, la prochaine action de l'utilisateur l'ayant renouvelé.
+- Après un retour dans l'app, la lecture suivante part aussitôt si 30 s sont passées.
+- En cas d'échec aussi, le dossier et l'espace sont relus (une partie du travail a pu être faite).
 
 ## Bilan
 

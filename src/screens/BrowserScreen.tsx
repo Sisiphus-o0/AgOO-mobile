@@ -29,6 +29,7 @@ import { FolderCache } from '../folderCache';
 import { requestTransferNotificationPermission } from '../transferNotification';
 import { pendingBytes, shouldDeleteRemoteAfterCancel, type TransferQueue } from '../transferQueue';
 import { useUploads, type UploadEntry, type UploadProgress } from '../uploads';
+import { useSyncWatcher } from '../syncs';
 import { fitsInCache, meter, uploadRoom, USAGE_CHECK_MS, within, type UsageState } from '../usage';
 import {
   fonts,
@@ -498,15 +499,33 @@ export default function BrowserScreen({
     );
   }
 
+  // L'état des fichiers (archivé, rappel) et l'espace changent partout.
+  async function reloadEverything() {
+    folderCache.clear();
+    refreshUsage();
+    await loadRef.current();
+  }
+
+  const syncWatcher = useSyncWatcher(client, (status) => {
+    if (status === 0) {
+      setDone('Synchronisation terminée.');
+    } else {
+      Alert.alert(
+        'La synchronisation a échoué',
+        `Le serveur ne l'a pas menée au bout (code ${status}). Réessaie plus tard.`
+      );
+    }
+    reloadEverything();
+  });
+
   async function handleSync() {
     setActivity('Demande de synchronisation…');
     try {
-      await client.synchronize();
-      finish('Synchronisation lancée. Le serveur te préviendra une fois terminée.');
-      // L'état des fichiers (archivé, rappel) change partout.
-      folderCache.clear();
-      refreshUsage();
-      await load();
+      const jobId = await client.synchronize();
+      if (!mounted.current) return;
+      syncWatcher.start(() => client.syncStatus(jobId));
+      finish('Synchronisation lancée. Elle peut prendre plusieurs minutes.');
+      await reloadEverything();
     } catch (e) {
       fail(e);
     }

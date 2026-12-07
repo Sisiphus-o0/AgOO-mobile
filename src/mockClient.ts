@@ -12,6 +12,7 @@ import {
   type DownloadOptions,
   type LocalFile,
   type ResourceItem,
+  type SyncStatus,
   type UploadOptions,
   type Usage,
 } from './agoo';
@@ -178,7 +179,7 @@ export class MockAgooClient implements AgooApi {
     destSiblings.push(node);
   }
 
-  async synchronize(): Promise<void> {
+  async synchronize(): Promise<string> {
     await delay(800); // simule une mise en file d'attente côté serveur
     // Les fichiers dont le rappel était demandé redeviennent disponibles.
     const visit = (nodes: MockNode[]) => {
@@ -191,6 +192,11 @@ export class MockAgooClient implements AgooApi {
       }
     };
     visit(this.root);
+    return 'demo';
+  }
+
+  async syncStatus(): Promise<SyncStatus> {
+    return 0;
   }
 
   async getUsage(): Promise<Usage> {

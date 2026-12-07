@@ -1256,6 +1256,68 @@ describe('espace de stockage', () => {
   });
 });
 
+describe('synchronisation', () => {
+  const FINISHED = `${ROOT}/api/raw/_sgbdb/finished.`;
+
+  it('rend l’identifiant déposé sur le serveur', async () => {
+    const { client, calls } = setup(withLogin(() => text('', 201)));
+    await client.login();
+    const id = await client.synchronize();
+    assert.match(id, /^[0-9a-f]+$/);
+    const sent = calls.at(-1)!;
+    assert.equal(sent.method, 'PATCH');
+    assert.equal(sent.url, `${ROOT}/api/tus/_sgbdb/archUnarchAsked`);
+    assert.ok(String(sent.body).includes(`%ID:${id}%`));
+    assert.notEqual(await client.synchronize(), id);
+  });
+
+  async function status(reply: Reply) {
+    const { client, calls } = setup(withLogin(() => reply));
+    await client.login();
+    const result = await client.syncStatus('2026abc');
+    assert.equal(calls.at(-1)?.method, 'GET');
+    assert.equal(calls.at(-1)?.url, `${FINISHED}2026abc`);
+    return result;
+  }
+
+  it('pas encore finie (404) : null', async () => {
+    assert.equal(await status(text('', 404)), null);
+  });
+
+  it('finie : son code, 0 si elle a réussi', async () => {
+    assert.equal(await status(text('Status: 0\n')), 0);
+    assert.equal(await status(text('Date: lundi\nStatus: 0\nFin')), 0);
+    assert.equal(await status(text('Status: 12')), 12);
+    assert.equal(await status(text('Status: 0\r\n')), 0);
+  });
+
+  it('réponse illisible (fichier en cours d’écriture, page d’un portail) : pas encore finie', async () => {
+    for (const body of ['', 'Stat', 'Status: ', 'Status: ok', '<p>Status: 0</p>', 'xStatus: 0']) {
+      assert.equal(await status(text(body)), null, body);
+    }
+  });
+
+  it('ne réveille jamais le serveur : un 502 est rendu tel quel', async () => {
+    const { client, calls, expired } = setup(withLogin(() => text('', 502)));
+    await client.login();
+    await assert.rejects(client.syncStatus('1'), (e) => e instanceof AgooError && e.status === 502);
+    assert.equal(calls.length, 2); // connexion et lecture : ni réveil ni reconnexion
+    assert.deepEqual(expired, []);
+  });
+
+  it('jeton expiré : ni reconnexion (qui pourrait réveiller le serveur) ni session perdue', async () => {
+    const { client, calls, expired } = setup(withLogin(() => text('', 401)));
+    await client.login();
+    await assert.rejects(
+      client.syncStatus('1'),
+      (e) => e instanceof AgooError && e.status === 401 && !isSessionExpiredError(e)
+    );
+    assert.equal(calls.length, 2);
+    assert.deepEqual(expired, []);
+    assert.equal(client.isLoggedIn(), true);
+  });
+});
+
 describe('déplacement (point 11)', () => {
   // `stat` répond à la vérification de la destination : libre (404) par défaut.
   function moveSetup(stat: Handler = () => text('', 404)) {

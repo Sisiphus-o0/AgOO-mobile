@@ -341,6 +341,10 @@ export const UPLOAD_CHUNK_SIZE = 10 * 1024 * 1024;
 // passagère (le nombre d'éléments est le nombre d'essais).
 const UPLOAD_RETRY_DELAYS_MS = [2_000, 5_000, 10_000, 20_000, 30_000];
 
+// Code de fin d'une synchronisation (0 : réussie), ou null si elle n'est pas
+// finie.
+export type SyncStatus = number | null;
+
 // Interface commune utilisée par l'UI (BrowserScreen, App) afin qu'un
 // client de démonstration (données factices, sans réseau) puisse se
 // substituer au vrai client sans changer l'écran de navigation.
@@ -349,13 +353,23 @@ export interface AgooApi {
   deleteFile(path: string): Promise<void>;
   requestUnarchive(path: string): Promise<void>;
   moveFile(sourcePath: string, destinationFolder: string): Promise<void>;
-  synchronize(): Promise<void>;
+  // Lance une synchronisation et rend son identifiant, pour syncStatus.
+  synchronize(): Promise<string>;
+  syncStatus(jobId: string): Promise<SyncStatus>;
   getUsage(): Promise<Usage>;
   // La taille déclarée au serveur est toujours celle du fichier local.
   uploadFile(remotePath: string, localUri: string, opts?: UploadOptions): Promise<void>;
   downloadFile(path: string, fileName: string, opts?: DownloadOptions): Promise<LocalFile>;
   logout(): void;
 }
+
+type RequestOptions = {
+  headers?: Record<string, string>;
+  isLogin?: boolean;
+  // Requête d'arrière-plan, que personne n'attend : elle ne réveille pas le
+  // serveur et ne renouvelle pas la session (ce qui pourrait le réveiller).
+  passive?: boolean;
+};
 
 // Une tentative d'envoi : statut HTTP obtenu et valeur à renvoyer en cas
 // de succès (Response pour fetch, fichier pour un téléchargement...).
@@ -557,7 +571,7 @@ export class AgooClient implements AgooApi {
   // aux requêtes fetch, aux envois et aux téléchargements natifs.
   private async withRetries<T>(
     send: (headers: Record<string, string>) => Promise<Attempt<T>>,
-    opts: { headers?: Record<string, string>; isLogin?: boolean; signal?: AbortSignal } = {}
+    opts: RequestOptions & { signal?: AbortSignal } = {}
   ): Promise<T> {
     const { session } = this;
     let wakes = 0;
@@ -584,14 +598,14 @@ export class AgooClient implements AgooApi {
       if (status >= 200 && status < 300) return result.value;
       this.checkSession(session);
 
-      if (status === 401 && !opts.isLogin) {
+      if (status === 401 && !opts.isLogin && !opts.passive) {
         if (renewed) throw this.expireSession(SESSION_EXPIRED_MESSAGE);
         renewed = true;
         await this.reconnect(token, SESSION_EXPIRED_MESSAGE);
         continue;
       }
 
-      if (status === 502) {
+      if (status === 502 && !opts.passive) {
         wakes += 1;
         if (wakes === MAX_ATTEMPTS) throw new AgooError(UNAVAILABLE_MESSAGE, { status });
         const wakeError = await this.wakeInstance();
@@ -610,7 +624,7 @@ export class AgooClient implements AgooApi {
   private request(
     method: string,
     path: string,
-    opts: { headers?: Record<string, string>; body?: BodyInit; isLogin?: boolean } = {}
+    opts: RequestOptions & { body?: BodyInit } = {}
   ): Promise<Response> {
     const url = `${this.rootUrl()}/${path}`;
     return this.withRetries(async (headers) => {
@@ -730,7 +744,7 @@ export class AgooClient implements AgooApi {
   // Mécanisme : on dépose un petit fichier "sentinelle" ; le serveur
   // détecte son apparition et met le job en file d'attente (même
   // principe que async_synchronize() dans la lib Python de référence).
-  async synchronize(): Promise<void> {
+  async synchronize(): Promise<string> {
     this.ensureAuth();
     const now = new Date();
     const pad = (n: number) => String(n).padStart(2, '0');
@@ -752,6 +766,25 @@ export class AgooClient implements AgooApi {
       },
       body: content,
     });
+    return jobId;
+  }
+
+  // La synchronisation finie, le serveur écrit son résultat dans un petit
+  // fichier (« Status: 0 ») ; jusque-là, ce fichier n'existe pas. Illisible,
+  // il est sans doute en cours d'écriture : pas encore finie.
+  async syncStatus(jobId: string): Promise<SyncStatus> {
+    this.ensureAuth();
+    let res: Response;
+    try {
+      res = await this.request('GET', `api/raw/${encodePath(`_sgbdb/finished.${jobId}`)}`, {
+        passive: true,
+      });
+    } catch (e) {
+      if (e instanceof AgooError && e.status === 404) return null;
+      throw e;
+    }
+    const match = /^Status: (\d+)\s*$/m.exec(await res.text());
+    return match ? Number(match[1]) : null;
   }
 
   // Demande le rappel depuis l'archive (SSD hors ligne) vers le stockage temp.

@@ -14,6 +14,8 @@ export const CONFIG: AgooConfig = {
   password: 'mot-de-passe-invente',
 };
 
+// Où le serveur dit qu'une synchronisation est finie.
+export const SYNC_STATUS = 'api/raw/_sgbdb/finished.';
 // Bien plus qu'aucun test n'en fait.
 const MAX_CALLS = 200;
 
@@ -42,6 +44,9 @@ type Server = {
   // Toute requête autre que la connexion reçoit un 401, même avec un nouveau
   // jeton : la session est perdue.
   sessionLost: boolean;
+  // Résultat de la synchronisation (« Status: 0 »), ou null tant qu'elle
+  // n'est pas finie.
+  syncResult: string | null;
   // Serveur en veille, que rien ne réveille : 502 partout.
   asleep: boolean;
   // Réponse choisie par le test ; undefined : la réponse ordinaire.
@@ -60,6 +65,7 @@ function initial(): Server {
     usage: { total: 1000 * 1024 ** 2, used: 100 * 1024 ** 2 },
     token: '',
     sessionLost: false,
+    syncResult: null,
     asleep: false,
     intercept: () => undefined,
     calls: [],
@@ -84,6 +90,10 @@ function answer(method: string, path: string, init: RequestInit): Reply | null {
   if (path === 'api/usage') return { status: 200, body: JSON.stringify(server.usage) };
 
   if (method === 'POST' && path.startsWith('api/tus/')) return { status: 201 };
+  if (method === 'PATCH' && path === 'api/tus/_sgbdb/archUnarchAsked') return { status: 204 };
+  if (path.startsWith(SYNC_STATUS)) {
+    return server.syncResult === null ? { status: 404 } : { status: 200, body: server.syncResult };
+  }
 
   const resource = /^api\/resources\/(.*?)(\/?)$/.exec(path.split('?')[0]);
   if (!resource) return null;
