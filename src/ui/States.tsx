@@ -59,6 +59,9 @@ export function WarningNotice({
       onPress={onPress}
       disabled={!onPress}
       accessibilityRole={onPress ? 'button' : undefined}
+      // Le message seul : sans cela, les caractères des icônes (police
+      // d'icônes) seraient lus avec lui.
+      accessibilityLabel={message}
       accessibilityHint={accessibilityHint}
       style={({ pressed }) => [styles.warning, pressed && styles.warningPressed]}
     >

@@ -50,6 +50,8 @@ export default function Button({
   return (
     <Pressable
       accessibilityRole="button"
+      // Libellé explicite : sinon le caractère de l'icône serait lu avec lui.
+      accessibilityLabel={label}
       accessibilityState={{ disabled: inactive, busy: loading }}
       onPress={onPress}
       disabled={inactive}

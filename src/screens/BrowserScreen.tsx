@@ -206,13 +206,16 @@ export default function BrowserScreen({
 
   // Changement de dossier : la liste prend tout de suite le contenu déjà
   // connu de ce dossier (cache), ou se vide, plutôt que de laisser
-  // l'ancien contenu sous le nouveau titre pendant le chargement.
+  // l'ancien contenu sous le nouveau titre pendant le chargement. Le
+  // chargement est signalé dès maintenant : sinon, une liste vide
+  // afficherait « Ce dossier est vide » le temps que load démarre.
   const navigate = useCallback(
     (next: string) => {
       if (next === pathRef.current) return;
       pathRef.current = next;
       setItems(folderCache.get(next) ?? []);
       setError(null);
+      setLoading(true);
       setPath(next);
     },
     [folderCache]
@@ -590,10 +593,12 @@ export default function BrowserScreen({
     const room = uploadRoom(current) ?? 0;
     const what =
       files.length > 1 ? `Les ${files.length} fichiers choisis font` : 'Le fichier choisi fait';
+    const roomText =
+      room > 0 ? `n'a plus que ${formatBytes(room)} de libre` : "n'a plus de place libre";
     return new Promise((resolve) => {
       Alert.alert(
         'Pas assez de place dans le cache',
-        `${what} ${formatBytes(total)}, mais le cache du serveur n'a plus que ${formatBytes(room)} de libre pour les envois (10 % sont gardés en réserve). L'envoi risque d'être refusé.`,
+        `${what} ${formatBytes(total)}, mais le cache du serveur ${roomText} pour les envois (10 % sont gardés en réserve). L'envoi risque d'être refusé.`,
         [
           { text: 'Annuler', style: 'cancel', onPress: () => resolve(false) },
           { text: 'Envoyer quand même', onPress: () => resolve(true) },

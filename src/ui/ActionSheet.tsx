@@ -140,6 +140,10 @@ function Sheet({
               <Pressable
                 key={action.key ?? action.label}
                 accessibilityRole={action.selected === undefined ? 'button' : 'radio'}
+                // Libellé explicite : sinon le caractère de l'icône (police
+                // d'icônes) serait lu avec lui.
+                accessibilityLabel={action.label}
+                accessibilityHint={action.hint}
                 accessibilityState={
                   action.selected === undefined ? undefined : { selected: action.selected }
                 }

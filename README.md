@@ -79,7 +79,12 @@ Pour installer l'APK : ouvrir le build dans l'onglet **Actions**, télécharger 
 
 > Pas de compte agOO ? Appuie sur **« Essayer la démo, sans compte »** sur l'écran de connexion.
 
-Dans Expo Go, tout fonctionne sauf la notification de transfert Android, qui demande du code natif : il faut alors un build de développement (`npx expo run:android`, ou un build EAS).
+Dans Expo Go, tout fonctionne sauf :
+
+- la notification de transfert Android, qui demande du code natif ;
+- l'**envoi de fichiers sur Android** : Expo Go cloisonne les fichiers de chaque projet (`cache/ExperienceData/<projet>/`), mais le sélecteur de fichiers copie hors de ce dossier (`cache/DocumentPicker/`). La copie dans la file d'envois est alors refusée (« Missing 'READ' permission »), et l'app affiche « copie impossible sur le téléphone ». Dans l'APK, les deux sont dans le même cache de l'app et l'envoi fonctionne.
+
+Pour tester ces deux points, il faut un build de développement (`npx expo run:android`, ou un build EAS) ou l'APK de l'intégration continue.
 
 ## Interface
 
