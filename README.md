@@ -53,6 +53,8 @@ npm start          # puis scanner le QR code avec Expo Go
 | `npm run android`   | Ouvre sur un appareil / émulateur Android |
 | `npm run ios`       | Ouvre sur un simulateur iOS          |
 | `npm run typecheck` | Vérification TypeScript (app et tests) |
+| `npm run lint`      | ESLint (règles d'Expo) et mise en forme Prettier, sans avertissement toléré |
+| `npm run lint:fix`  | Corrige ce qui peut l'être (mise en forme comprise) |
 | `npm test`          | Tous les tests (`node:test`, sans serveur ni téléphone) |
 | `npm run test:client` | Tests du client API seuls |
 
@@ -66,7 +68,7 @@ Cette commande ne compile pas le code natif. La compilation complète demande le
 
 ### APK Android (intégration continue)
 
-Le workflow GitHub Actions [`.github/workflows/android-apk.yml`](.github/workflows/android-apk.yml) construit un APK à chaque push sur `master`, à chaque pull request, et à la demande (onglet **Actions › APK Android › Run workflow**). Il lance la vérification des types et les tests, génère le projet Android (`npx expo prebuild`), puis compile avec Gradle (`assembleRelease`).
+Le workflow GitHub Actions [`.github/workflows/android-apk.yml`](.github/workflows/android-apk.yml) construit un APK à chaque push sur `master`, à chaque pull request, et à la demande (onglet **Actions › APK Android › Run workflow**). Il lance la vérification des types, le lint et les tests, génère le projet Android (`npx expo prebuild`), puis compile avec Gradle (`assembleRelease`).
 
 Pour installer l'APK : ouvrir le build dans l'onglet **Actions**, télécharger l'artefact `agoo-<version>-<commit>` (une archive zip qui contient l'APK, gardée 30 jours), le décompresser sur le téléphone et autoriser l'installation d'apps de source inconnue.
 
@@ -263,7 +265,8 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 - [x] Ne plus détecter le conflit d'envoi en cherchant « existe déjà » dans le message d'erreur : utiliser un code d'erreur typé.
 - [x] Éviter de charger le fichier entier en mémoire lors de l'envoi (envoi natif depuis le fichier).
 - [ ] Mettre en cache les listes de dossiers et limiter les rechargements complets.
-- [ ] Ajouter un linter et un formateur (ESLint, Prettier) et les faire tourner en intégration continue.
+- [x] Linter et formateur (ESLint avec les règles d'Expo, Prettier), lancés par l'intégration continue (`npm run lint`, aucun avertissement toléré). Configuration : `eslint.config.js`, `.prettierrc`.
+- [ ] Rendre le code compatible avec React Compiler, puis l'activer : les règles `react-hooks/refs` et `react-hooks/set-state-in-effect` sont désactivées dans `eslint.config.js` en attendant (11 cas, voulus aujourd'hui).
 - [ ] Passer au SDK 58 d'Expo (sorti) : **décision réservée au propriétaire du dépôt, Sisiphus-o0**. D'ici là, le projet reste sur le SDK 57, que cible `AGENTS.md`.
 
 ### Publication

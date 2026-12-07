@@ -140,11 +140,17 @@ function Sheet({
               <Pressable
                 key={action.key ?? action.label}
                 accessibilityRole={action.selected === undefined ? 'button' : 'radio'}
-                accessibilityState={action.selected === undefined ? undefined : { selected: action.selected }}
+                accessibilityState={
+                  action.selected === undefined ? undefined : { selected: action.selected }
+                }
                 onPress={() => onChoose(action)}
                 style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
               >
-                <Ionicons name={action.icon} size={22} color={action.destructive ? colors.danger : colors.petrol} />
+                <Ionicons
+                  name={action.icon}
+                  size={22}
+                  color={action.destructive ? colors.danger : colors.petrol}
+                />
                 <View style={styles.actionText}>
                   <Text style={[styles.actionLabel, { color: tint }]}>{action.label}</Text>
                   {action.hint && <Text style={type.meta}>{action.hint}</Text>}

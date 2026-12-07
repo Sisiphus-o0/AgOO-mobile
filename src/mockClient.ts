@@ -42,8 +42,20 @@ function buildDemoTree(): MockNode[] {
       isOffline: false,
       unarchiveAsked: false,
       children: [
-        { name: 'rapport-mensuel.txt', isDir: false, size: 12_400, isOffline: false, unarchiveAsked: false },
-        { name: 'notes-reunion.txt', isDir: false, size: 3_100, isOffline: false, unarchiveAsked: false },
+        {
+          name: 'rapport-mensuel.txt',
+          isDir: false,
+          size: 12_400,
+          isOffline: false,
+          unarchiveAsked: false,
+        },
+        {
+          name: 'notes-reunion.txt',
+          isDir: false,
+          size: 3_100,
+          isOffline: false,
+          unarchiveAsked: false,
+        },
       ],
     },
     {

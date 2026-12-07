@@ -5,7 +5,15 @@ import { fonts, makeStyles, radius, space, useTheme } from '../theme';
 import Button, { type IconName } from './Button';
 
 // Dossier vide : dit quoi faire, pas seulement que c'est vide.
-export function EmptyState({ icon, title, text }: { icon: IconName; title: string; text?: string }) {
+export function EmptyState({
+  icon,
+  title,
+  text,
+}: {
+  icon: IconName;
+  title: string;
+  text?: string;
+}) {
   const { colors, type } = useTheme();
   const styles = useStyles();
   return (
@@ -207,8 +215,19 @@ const useStyles = makeStyles(({ colors }) => ({
   uploadPressed: { opacity: 0.85 },
   uploadRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   uploadText: { flex: 1, gap: 1 },
-  uploadDetail: { fontFamily: fonts.regular, fontSize: 13, lineHeight: 18, color: colors.onInverse, opacity: 0.8 },
+  uploadDetail: {
+    fontFamily: fonts.regular,
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.onInverse,
+    opacity: 0.8,
+  },
   // Barre d'avancement fine, en bas du bandeau.
-  track: { height: 3, borderRadius: 2, backgroundColor: colors.onInverse + '40', overflow: 'hidden' },
+  track: {
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: colors.onInverse + '40',
+    overflow: 'hidden',
+  },
   fill: { height: 3, borderRadius: 2, backgroundColor: colors.onInverse },
 }));

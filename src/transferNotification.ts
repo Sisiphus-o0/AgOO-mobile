@@ -15,7 +15,9 @@ type NativeTransferNotification = {
 };
 
 const native =
-  Platform.OS === 'android' ? requireOptionalNativeModule<NativeTransferNotification>('TransferNotification') : null;
+  Platform.OS === 'android'
+    ? requireOptionalNativeModule<NativeTransferNotification>('TransferNotification')
+    : null;
 
 export type TransferNotificationInfo = {
   title: string;
@@ -56,7 +58,8 @@ function render(): void {
       shown = false;
       return;
     }
-    const progress = info.progress === null ? -1 : Math.round(Math.min(1, Math.max(0, info.progress)) * 100);
+    const progress =
+      info.progress === null ? -1 : Math.round(Math.min(1, Math.max(0, info.progress)) * 100);
     // Le texte (avancement, nombre en attente) ne contient aucun nom.
     const title = discreet ? DISCREET_TITLES[info.kind] : info.title;
     native.show(title, info.text, progress, info.kind);
@@ -67,7 +70,10 @@ function render(): void {
   }
 }
 
-export function setTransferNotification(owner: string, info: TransferNotificationInfo | null): void {
+export function setTransferNotification(
+  owner: string,
+  info: TransferNotificationInfo | null
+): void {
   if (!native) return;
   if (info) owners.set(owner, info);
   else owners.delete(owner);

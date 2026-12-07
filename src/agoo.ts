@@ -98,11 +98,7 @@ export interface FileTransfer {
   ): Promise<ChunkResult>;
   // Télécharge `url` dans le cache de l'app sous le nom `fileName`
   // (assaini par l'implémentation, voir safeLocalFileName).
-  download(
-    url: string,
-    fileName: string,
-    headers: Record<string, string>
-  ): Promise<DownloadResult>;
+  download(url: string, fileName: string, headers: Record<string, string>): Promise<DownloadResult>;
 }
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
@@ -234,17 +230,19 @@ export function isSessionExpiredError(e: unknown): boolean {
 
 export const SESSION_EXPIRED_MESSAGE = 'Session expirée, merci de te reconnecter.';
 export const RELOGIN_FAILED_MESSAGE =
-  "Le serveur était en veille : il a été réveillé mais la reconnexion automatique a échoué. Vérifie tes identifiants puis reconnecte-toi.";
+  'Le serveur était en veille : il a été réveillé mais la reconnexion automatique a échoué. Vérifie tes identifiants puis reconnecte-toi.';
 export const BAD_CREDENTIALS_MESSAGE = 'Identifiant ou mot de passe incorrect.';
 export const NETWORK_MESSAGE = 'Connexion au serveur impossible. Vérifie ta connexion internet.';
-export const TIMEOUT_MESSAGE = "Le serveur ne répond pas : délai d'attente dépassé. Réessaie plus tard.";
+export const TIMEOUT_MESSAGE =
+  "Le serveur ne répond pas : délai d'attente dépassé. Réessaie plus tard.";
 export const WAKE_FAILED_MESSAGE =
   'Le serveur est en veille et son réveil a échoué. Réessaie dans quelques minutes.';
 export const UNAVAILABLE_MESSAGE =
   'Le serveur reste indisponible après plusieurs tentatives. Réessaie dans quelques minutes.';
 export const REDIRECT_REFUSED_MESSAGE =
   'Le serveur a renvoyé vers une autre adresse : demande bloquée par sécurité.';
-const TOO_MANY_REDIRECTS_MESSAGE = 'Le serveur renvoie la demande en boucle (trop de redirections).';
+const TOO_MANY_REDIRECTS_MESSAGE =
+  'Le serveur renvoie la demande en boucle (trop de redirections).';
 const BAD_LOGIN_RESPONSE_MESSAGE = 'Réponse inattendue du serveur à la connexion.';
 const UNREADABLE_RESPONSE_MESSAGE = 'Réponse illisible du serveur (JSON invalide).';
 
@@ -834,7 +832,13 @@ export class AgooClient implements AgooApi {
       const reached = headerNumber(res.headers.get('Upload-Offset'));
       const length = headerNumber(res.headers.get('Upload-Length')) ?? size;
       // Un envoi d'une autre taille à ce chemin n'est pas le nôtre.
-      if (reached !== null && Number.isInteger(reached) && reached >= 0 && reached <= size && length === size) {
+      if (
+        reached !== null &&
+        Number.isInteger(reached) &&
+        reached >= 0 &&
+        reached <= size &&
+        length === size
+      ) {
         return reached === size ? 'complete' : reached;
       }
     } catch (e) {

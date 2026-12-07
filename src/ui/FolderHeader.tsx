@@ -97,8 +97,20 @@ const useStyles = makeStyles(({ colors }) => ({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  back: { flexDirection: 'row', alignItems: 'center', marginLeft: -6, maxWidth: '70%', minHeight: TOUCH },
+  back: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginLeft: -6,
+    maxWidth: '70%',
+    minHeight: TOUCH,
+  },
   backLabel: { fontFamily: fonts.medium, fontSize: 16, color: colors.petrol },
-  iconButton: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center', marginRight: -10 },
+  iconButton: {
+    width: TOUCH,
+    height: TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: -10,
+  },
   pressed: { opacity: 0.55 },
 }));

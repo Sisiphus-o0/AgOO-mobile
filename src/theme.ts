@@ -123,8 +123,20 @@ export const fontAssets = {
 // Échelle typographique (base 16).
 function buildType(c: Palette) {
   return {
-    title: { fontFamily: fonts.semibold, fontSize: 30, lineHeight: 36, letterSpacing: -0.4, color: c.ink },
-    heading: { fontFamily: fonts.semibold, fontSize: 20, lineHeight: 26, letterSpacing: -0.2, color: c.ink },
+    title: {
+      fontFamily: fonts.semibold,
+      fontSize: 30,
+      lineHeight: 36,
+      letterSpacing: -0.4,
+      color: c.ink,
+    },
+    heading: {
+      fontFamily: fonts.semibold,
+      fontSize: 20,
+      lineHeight: 26,
+      letterSpacing: -0.2,
+      color: c.ink,
+    },
     body: { fontFamily: fonts.regular, fontSize: 16, lineHeight: 22, color: c.ink },
     bodyMedium: { fontFamily: fonts.medium, fontSize: 16, lineHeight: 22, color: c.ink },
     label: { fontFamily: fonts.medium, fontSize: 14, lineHeight: 20, color: c.inkSoft },
@@ -194,7 +206,9 @@ export function useTheme(): Theme {
 // Feuille de styles qui dépend du thème, créée une seule fois par thème :
 //   const useStyles = makeStyles((t) => ({ box: { backgroundColor: t.colors.paper } }));
 //   const styles = useStyles(); // dans le composant
-export function makeStyles<T extends StyleSheet.NamedStyles<T>>(factory: (theme: Theme) => T): () => T {
+export function makeStyles<T extends StyleSheet.NamedStyles<T>>(
+  factory: (theme: Theme) => T
+): () => T {
   const cache = new Map<Theme, T>();
   return function useStyles() {
     const theme = useTheme();

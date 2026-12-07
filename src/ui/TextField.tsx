@@ -46,7 +46,11 @@ export default function TextField({ label, hint, secret = false, style, ...input
             hitSlop={8}
             style={styles.reveal}
           >
-            <Ionicons name={revealed ? 'eye-off-outline' : 'eye-outline'} size={20} color={colors.muted} />
+            <Ionicons
+              name={revealed ? 'eye-off-outline' : 'eye-outline'}
+              size={20}
+              color={colors.muted}
+            />
           </Pressable>
         )}
       </View>

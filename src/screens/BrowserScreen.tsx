@@ -24,7 +24,10 @@ import {
   type Usage,
 } from '../agoo';
 import { discardPickedFile, localFileSize } from '../files';
-import { setTransferNotification, requestTransferNotificationPermission } from '../transferNotification';
+import {
+  setTransferNotification,
+  requestTransferNotificationPermission,
+} from '../transferNotification';
 import { shouldDeleteRemoteAfterCancel, type TransferQueue } from '../transferQueue';
 import { useUploads, type UploadEntry, type UploadProgress } from '../uploads';
 import { fitsInCache, meter, uploadRoom, type UsageState } from '../usage';
@@ -74,7 +77,7 @@ const APPEARANCE_LABELS: Record<ThemePreference, string> = {
   system: 'Système',
 };
 
-const APPEARANCE_OPTIONS: Array<{ value: ThemePreference; icon: SheetAction['icon']; hint?: string }> = [
+const APPEARANCE_OPTIONS: { value: ThemePreference; icon: SheetAction['icon']; hint?: string }[] = [
   { value: 'light', icon: 'sunny-outline' },
   { value: 'dark', icon: 'moon-outline' },
   { value: 'system', icon: 'phone-portrait-outline', hint: 'Suit le réglage du téléphone.' },
@@ -98,7 +101,8 @@ function describeUpload(entry: UploadEntry, progress?: UploadProgress): string {
     return `${percent} % · ${formatBytes(progress.sent)} sur ${formatBytes(progress.total)}, ${destination}`;
   }
   if (entry.state === 'queued') return `En attente, ${destination}`;
-  if (entry.failure === 'conflict') return `Un fichier du même nom existe déjà dans ${folderTitle(entry.folder)}.`;
+  if (entry.failure === 'conflict')
+    return `Un fichier du même nom existe déjà dans ${folderTitle(entry.folder)}.`;
   if (entry.failure === 'network') return "Connexion perdue. Nouvel essai au retour dans l'app.";
   return `Échec : ${entry.error ?? 'erreur inconnue'}`;
 }
@@ -304,7 +308,11 @@ export default function BrowserScreen({
     const state = fileState(item);
     const actions: SheetAction[] = [];
     if (state === 'online') {
-      actions.push({ label: 'Télécharger et partager', icon: 'share-outline', onPress: () => downloadItem(item) });
+      actions.push({
+        label: 'Télécharger et partager',
+        icon: 'share-outline',
+        onPress: () => downloadItem(item),
+      });
     } else if (state === 'archived') {
       actions.push({
         label: "Rappeler depuis l'archive",
@@ -319,7 +327,12 @@ export default function BrowserScreen({
       hint: "Expérimental : le fichier d'origine peut rester en place.",
       onPress: () => setMovingItem(item),
     });
-    actions.push({ label: 'Supprimer', icon: 'trash-outline', destructive: true, onPress: () => confirmDelete(item) });
+    actions.push({
+      label: 'Supprimer',
+      icon: 'trash-outline',
+      destructive: true,
+      onPress: () => confirmDelete(item),
+    });
     return actions;
   }
 
@@ -353,7 +366,10 @@ export default function BrowserScreen({
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(file.uri);
       } else {
-        Alert.alert('Téléchargé', "Le fichier a été téléchargé, mais le partage n'est pas disponible sur cet appareil.");
+        Alert.alert(
+          'Téléchargé',
+          "Le fichier a été téléchargé, mais le partage n'est pas disponible sur cet appareil."
+        );
       }
     } catch (e: any) {
       setActivity(null);
@@ -439,10 +455,18 @@ export default function BrowserScreen({
     const errors: string[] = [];
     for (const file of files) {
       try {
-        queue.enqueue({ name: file.name, folder, remotePath: joinPath(folder, file.name), pickedUri: file.uri, override });
+        queue.enqueue({
+          name: file.name,
+          folder,
+          remotePath: joinPath(folder, file.name),
+          pickedUri: file.uri,
+          override,
+        });
       } catch (e: any) {
         discardPickedFile(file.uri);
-        errors.push(`${file.name} : ${userMessage(e, 'copie impossible sur le téléphone (espace plein ?)')}`);
+        errors.push(
+          `${file.name} : ${userMessage(e, 'copie impossible sur le téléphone (espace plein ?)')}`
+        );
       }
     }
     if (errors.length > 0) Alert.alert("Impossible d'ajouter à la file d'envoi", errors.join('\n'));
@@ -453,7 +477,10 @@ export default function BrowserScreen({
   }
 
   async function handleUpload() {
-    const picked = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true, multiple: true });
+    const picked = await DocumentPicker.getDocumentAsync({
+      copyToCacheDirectory: true,
+      multiple: true,
+    });
     if (picked.canceled || !picked.assets?.length) return;
     const files: PickedFile[] = picked.assets.map((a) => ({
       name: a.name,
@@ -486,8 +513,16 @@ export default function BrowserScreen({
         ? `Un fichier « ${conflicts[0].name} » est déjà dans ce dossier. Le remplacer par celui de ton téléphone ? L'ancien peut être effacé dès le début de l'envoi, même si celui-ci n'aboutit pas.`
         : `${conflicts.map((f) => `« ${f.name} »`).join(', ')} sont déjà dans ce dossier. Les remplacer par ceux de ton téléphone ? Les anciens peuvent être effacés dès le début de l'envoi, même si celui-ci n'aboutit pas.`,
       [
-        { text: single ? 'Annuler' : 'Ne pas les envoyer', style: 'cancel', onPress: () => discardFiles(conflicts) },
-        { text: 'Remplacer', style: 'destructive', onPress: () => enqueueFiles(conflicts, folder, true) },
+        {
+          text: single ? 'Annuler' : 'Ne pas les envoyer',
+          style: 'cancel',
+          onPress: () => discardFiles(conflicts),
+        },
+        {
+          text: 'Remplacer',
+          style: 'destructive',
+          onPress: () => enqueueFiles(conflicts, folder, true),
+        },
       ],
       { cancelable: true, onDismiss: () => discardFiles(conflicts) }
     );
@@ -509,7 +544,8 @@ export default function BrowserScreen({
     const total = files.reduce((sum, f) => sum + f.size, 0);
     if (fitsInCache(current, total) !== false) return true;
     const room = uploadRoom(current) ?? 0;
-    const what = files.length > 1 ? `Les ${files.length} fichiers choisis font` : 'Le fichier choisi fait';
+    const what =
+      files.length > 1 ? `Les ${files.length} fichiers choisis font` : 'Le fichier choisi fait';
     return new Promise((resolve) => {
       Alert.alert(
         'Pas assez de place dans le cache',
@@ -578,11 +614,15 @@ export default function BrowserScreen({
       return;
     }
     Alert.alert(
-      "Des envois ne sont pas terminés",
+      'Des envois ne sont pas terminés',
       `${plural(uploads.length, 'envoi sera annulé', 'envois seront annulés')} et les fichiers en attente retirés de ce téléphone.`,
       [
         { text: 'Annuler', style: 'cancel' },
-        { text: isDemo ? 'Quitter la démo' : 'Se déconnecter', style: 'destructive', onPress: onLogout },
+        {
+          text: isDemo ? 'Quitter la démo' : 'Se déconnecter',
+          style: 'destructive',
+          onPress: onLogout,
+        },
       ]
     );
   }
@@ -606,7 +646,9 @@ export default function BrowserScreen({
         <UploadBar
           state="running"
           title={`Envoi de « ${runningUpload.name} »`}
-          detail={[fraction !== null && `${Math.floor(fraction * 100)} %`, ...others].filter(Boolean).join(' · ')}
+          detail={[fraction !== null && `${Math.floor(fraction * 100)} %`, ...others]
+            .filter(Boolean)
+            .join(' · ')}
           progress={fraction}
           onPress={() => setUploadsOpen(true)}
         />
@@ -616,9 +658,15 @@ export default function BrowserScreen({
         <UploadBar
           state="failed"
           title={
-            failedUploads.length === 1 ? "Un envoi n'a pas abouti" : `${failedUploads.length} envois n'ont pas abouti`
+            failedUploads.length === 1
+              ? "Un envoi n'a pas abouti"
+              : `${failedUploads.length} envois n'ont pas abouti`
           }
-          detail={failedUploads.length === 1 ? `« ${failedUploads[0].name} »` : 'Touche pour voir la liste.'}
+          detail={
+            failedUploads.length === 1
+              ? `« ${failedUploads[0].name} »`
+              : 'Touche pour voir la liste.'
+          }
           progress={null}
           onPress={() => setUploadsOpen(true)}
         />
@@ -666,7 +714,13 @@ export default function BrowserScreen({
       <FolderHeader
         path={path}
         onBack={() => navigate(parentPath(path))}
-        right={<HeaderIconButton icon="ellipsis-horizontal-circle-outline" label="Menu" onPress={openMenu} />}
+        right={
+          <HeaderIconButton
+            icon="ellipsis-horizontal-circle-outline"
+            label="Menu"
+            onPress={openMenu}
+          />
+        }
       >
         {isDemo && <Tag text="Démo : fichiers fictifs, aucun serveur contacté" />}
       </FolderHeader>
@@ -685,7 +739,10 @@ export default function BrowserScreen({
         style={styles.flex}
         data={items}
         keyExtractor={(item) => item.path}
-        contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + bottomHeight + space.xl }]}
+        contentContainerStyle={[
+          styles.listContent,
+          { paddingBottom: insets.bottom + bottomHeight + space.xl },
+        ]}
         refreshControl={
           <RefreshControl
             refreshing={loading && items.length > 0}
@@ -786,7 +843,11 @@ export default function BrowserScreen({
       <ActionSheet
         visible={uploadItemOpen}
         title={uploadItem?.name}
-        subtitle={uploadItem ? describeUpload(uploadItemLive ?? uploadItem, progress[uploadItem.id]) : undefined}
+        subtitle={
+          uploadItem
+            ? describeUpload(uploadItemLive ?? uploadItem, progress[uploadItem.id])
+            : undefined
+        }
         cancelLabel="Fermer"
         actions={uploadActions(uploadItemLive)}
         onClose={() => setUploadItemOpen(false)}
@@ -825,9 +886,19 @@ const useStyles = makeStyles(({ colors }) => ({
   flex: { flex: 1, backgroundColor: colors.mist },
   listContent: { flexGrow: 1 },
   // Le séparateur commence après la vignette, comme dans les listes natives.
-  separator: { height: StyleSheet.hairlineWidth, backgroundColor: colors.line, marginLeft: space.lg + 40 + space.md },
+  separator: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: colors.line,
+    marginLeft: space.lg + 40 + space.md,
+  },
   loader: { marginTop: 64 },
-  bottom: { position: 'absolute', left: space.lg, right: space.lg, alignItems: 'flex-end', gap: space.sm },
+  bottom: {
+    position: 'absolute',
+    left: space.lg,
+    right: space.lg,
+    alignItems: 'flex-end',
+    gap: space.sm,
+  },
   fab: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -1,5 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  FlatList,
+  Modal,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { isSessionExpiredError, userMessage, type AgooApi, type ResourceItem } from '../agoo';
 import { fonts, makeStyles, space, TOUCH, useTheme } from '../theme';
@@ -127,7 +135,11 @@ function FolderPicker({
           error ? null : loading ? (
             <ActivityIndicator style={styles.loader} color={colors.petrol} />
           ) : (
-            <EmptyState icon="folder-outline" title="Aucun sous-dossier" text="Tu peux déplacer le fichier ici." />
+            <EmptyState
+              icon="folder-outline"
+              title="Aucun sous-dossier"
+              text="Tu peux déplacer le fichier ici."
+            />
           )
         }
         renderItem={({ item }) => (
@@ -159,7 +171,11 @@ const useStyles = makeStyles(({ colors }) => ({
   cancel: { minHeight: TOUCH, justifyContent: 'center' },
   cancelLabel: { fontFamily: fonts.medium, fontSize: 16, color: colors.petrol },
   pressed: { opacity: 0.55 },
-  separator: { height: StyleSheet.hairlineWidth, backgroundColor: colors.line, marginLeft: space.lg + 40 + space.md },
+  separator: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: colors.line,
+    marginLeft: space.lg + 40 + space.md,
+  },
   loader: { marginTop: 64 },
   bar: {
     paddingHorizontal: space.lg,

@@ -36,7 +36,7 @@ function tick(): Promise<void> {
 // termine en erreur « annulé » si son signal se déclenche.
 function fakeClient() {
   const calls: UploadCall[] = [];
-  const pending: Array<ReturnType<typeof deferred>> = [];
+  const pending: ReturnType<typeof deferred>[] = [];
   const client = {
     async uploadFile(remotePath: string, localUri: string, opts: UploadOptions = {}) {
       calls.push({ remotePath, localUri, opts });
@@ -112,7 +112,13 @@ function setup(opts: { initial?: UploadEntry[]; failLoad?: boolean } = {}) {
   const files = fakeFiles();
   const notifier = fakeNotifier();
   let n = 0;
-  const queue = new TransferQueue({ store, files, notifier, newId: () => `id${++n}`, now: () => 1000 });
+  const queue = new TransferQueue({
+    store,
+    files,
+    notifier,
+    newId: () => `id${++n}`,
+    now: () => 1000,
+  });
   return { queue, store, files, notifier };
 }
 
@@ -352,7 +358,9 @@ describe("file d'envois", () => {
 
   it('déconnexion : tout est abandonné ; un autre compte : ses envois sont oubliés', async () => {
     const { queue, files } = setup({
-      initial: [entry({ id: 'bob1', account: 'https://agoo.example.com|bob', localUri: 'file:///x/bob1' })],
+      initial: [
+        entry({ id: 'bob1', account: 'https://agoo.example.com|bob', localUri: 'file:///x/bob1' }),
+      ],
     });
     const server = fakeClient();
     queue.setClient(server.client, ACCOUNT);
@@ -404,7 +412,11 @@ describe("file d'envois", () => {
       'update:Envoi de a.pdf|25 % · 1 autre en attente',
     ]);
     await server.finish();
-    assert.equal(notifier.events.at(-1), 'update:Envoi de b.pdf|', "pas d'arrêt entre deux fichiers");
+    assert.equal(
+      notifier.events.at(-1),
+      'update:Envoi de b.pdf|',
+      "pas d'arrêt entre deux fichiers"
+    );
     await server.finish();
     assert.equal(notifier.events.at(-1), 'stop');
   });

@@ -26,7 +26,9 @@ export default function LockScreen({
   const { colors, type } = useTheme();
   const styles = useStyles();
   return (
-    <View style={[styles.screen, { paddingTop: insets.top, paddingBottom: insets.bottom + space.xl }]}>
+    <View
+      style={[styles.screen, { paddingTop: insets.top, paddingBottom: insets.bottom + space.xl }]}
+    >
       <View style={styles.center}>
         <View style={styles.badge}>
           <Ionicons name="lock-closed" size={32} color={colors.petrol} />

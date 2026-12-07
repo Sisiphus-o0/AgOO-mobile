@@ -171,8 +171,18 @@ export default function SettingsScreen({
         {error && <ErrorNotice message={error} />}
 
         <View style={styles.actions}>
-          <Button label="Se connecter" onPress={handleSubmit} loading={busy} disabled={!canSubmit} />
-          <Button label="Essayer la démo, sans compte" variant="quiet" onPress={onDemo} disabled={busy} />
+          <Button
+            label="Se connecter"
+            onPress={handleSubmit}
+            loading={busy}
+            disabled={!canSubmit}
+          />
+          <Button
+            label="Essayer la démo, sans compte"
+            variant="quiet"
+            onPress={onDemo}
+            disabled={busy}
+          />
         </View>
 
         <Text style={[type.small, styles.footer]}>

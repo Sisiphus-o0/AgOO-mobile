@@ -58,7 +58,11 @@ export async function saveConfig(cfg: AgooConfig, useBiometrics: boolean): Promi
   await SecureStore.deleteItemAsync(KEY).catch(() => {});
   try {
     await SecureStore.setItemAsync(KEY, JSON.stringify(cfg), biometricOptions(useBiometrics));
-    await SecureStore.setItemAsync(BIOMETRIC_FLAG_KEY, useBiometrics ? 'true' : 'false', BASE_OPTIONS);
+    await SecureStore.setItemAsync(
+      BIOMETRIC_FLAG_KEY,
+      useBiometrics ? 'true' : 'false',
+      BASE_OPTIONS
+    );
   } catch (e) {
     await SecureStore.deleteItemAsync(KEY).catch(() => {});
     await SecureStore.deleteItemAsync(BIOMETRIC_FLAG_KEY).catch(() => {});

@@ -296,8 +296,11 @@ export class TransferQueue {
           // reprendra avec le prochain client.
           this.patch(entry.id, { state: 'queued' });
         } else {
-          const failure: UploadFailure =
-            e?.conflict ? 'conflict' : e?.network ? 'network' : 'error';
+          const failure: UploadFailure = e?.conflict
+            ? 'conflict'
+            : e?.network
+              ? 'network'
+              : 'error';
           this.patch(entry.id, { state: 'failed', failure, error: errorMessage(e) });
         }
       }
@@ -329,7 +332,11 @@ export class TransferQueue {
     const parts: string[] = [];
     if (progress !== null) parts.push(`${Math.floor(progress * 100)} %`);
     if (waiting > 0) parts.push(`${waiting} autre${waiting > 1 ? 's' : ''} en attente`);
-    this.deps.notifier?.update({ title: `Envoi de ${entry.name}`, text: parts.join(' · '), progress });
+    this.deps.notifier?.update({
+      title: `Envoi de ${entry.name}`,
+      text: parts.join(' · '),
+      progress,
+    });
   }
 
   private find(id: string): UploadEntry | undefined {

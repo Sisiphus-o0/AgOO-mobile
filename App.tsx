@@ -87,6 +87,8 @@ export default function App() {
     // (téléchargements déjà partagés, envois interrompus).
     clearTemporaryFiles();
     attemptAutoConnect();
+    // Une seule fois, au démarrage.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Bouton retour Android sur l'écran verrouillé : sans effet (il ne doit
@@ -127,7 +129,7 @@ export default function App() {
       // perdre les identifiants enregistrés. Le texte de l'erreur native
       // (technique, en anglais) n'est pas montré.
       setLockError(
-        "Déverrouillage annulé ou impossible. Réessaie, ou reconnecte-toi avec « Utiliser un autre compte »."
+        'Déverrouillage annulé ou impossible. Réessaie, ou reconnecte-toi avec « Utiliser un autre compte ».'
       );
       setPhase('locked');
       return;
@@ -313,7 +315,13 @@ export default function App() {
 
 const useStyles = makeStyles(({ colors }) => ({
   root: { flex: 1, backgroundColor: colors.mist },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, backgroundColor: colors.mist },
+  center: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    backgroundColor: colors.mist,
+  },
   connecting: { fontFamily: fonts.medium, fontSize: 15, color: colors.muted },
   cover: { backgroundColor: colors.mist, alignItems: 'center', justifyContent: 'center' },
   coverMark: { fontFamily: fonts.semibold, fontSize: 44, letterSpacing: -1, color: colors.petrol },

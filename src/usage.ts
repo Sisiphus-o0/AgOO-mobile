@@ -4,9 +4,7 @@ import type { Usage } from './agoo';
 
 // Espace du compte tel que l'écran le connaît.
 export type UsageState =
-  | { status: 'loading' }
-  | { status: 'error'; message: string }
-  | { status: 'ready'; usage: Usage };
+  { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; usage: Usage };
 
 // Marge gardée libre dans le cache par le client Python de référence :
 // il refuse un envoi qui ne tient pas dans les 90 % restants. Au-delà de

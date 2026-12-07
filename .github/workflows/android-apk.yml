@@ -42,9 +42,10 @@ jobs:
       - name: Dépendances
         run: npm ci
 
-      - name: Types et tests
+      - name: Types, lint et tests
         run: |
           npm run typecheck
+          npm run lint
           npm test
 
       # Le dossier android/ n'est pas versionné : il est généré ici depuis app.json.

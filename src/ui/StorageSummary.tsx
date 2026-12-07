@@ -146,7 +146,12 @@ function MeterRow({
 }
 
 const useStyles = makeStyles(({ colors }) => ({
-  wrap: { paddingHorizontal: space.md, paddingTop: space.sm, paddingBottom: space.md, gap: space.md },
+  wrap: {
+    paddingHorizontal: space.md,
+    paddingTop: space.sm,
+    paddingBottom: space.md,
+    gap: space.md,
+  },
   statusRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   row: { gap: 6 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },

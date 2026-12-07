@@ -8,12 +8,15 @@ const GB = 1024 ** 3;
 
 describe('réponse de api/usage', () => {
   it('garde le cache et l’archive', () => {
-    assert.deepEqual(parseUsage({ total: 50 * GB, used: 10 * GB, totalArch: 4000 * GB, usedArch: 1200 * GB }), {
-      total: 50 * GB,
-      used: 10 * GB,
-      totalArch: 4000 * GB,
-      usedArch: 1200 * GB,
-    });
+    assert.deepEqual(
+      parseUsage({ total: 50 * GB, used: 10 * GB, totalArch: 4000 * GB, usedArch: 1200 * GB }),
+      {
+        total: 50 * GB,
+        used: 10 * GB,
+        totalArch: 4000 * GB,
+        usedArch: 1200 * GB,
+      }
+    );
   });
 
   it('archive absente ou incomplète : seulement le cache', () => {
@@ -26,7 +29,16 @@ describe('réponse de api/usage', () => {
   });
 
   it('réponse inutilisable : null', () => {
-    for (const data of [null, 'texte', [], {}, { total: 100 }, { total: '100', used: 5 }, { total: 100, used: -1 }, { total: Infinity, used: 1 }]) {
+    for (const data of [
+      null,
+      'texte',
+      [],
+      {},
+      { total: 100 },
+      { total: '100', used: 5 },
+      { total: 100, used: -1 },
+      { total: Infinity, used: 1 },
+    ]) {
       assert.equal(parseUsage(data), null, JSON.stringify(data));
     }
   });

@@ -105,7 +105,10 @@ function deleteQuietly(file: File): void {
 
 // En-tête de réponse, sans tenir compte de la casse (elle varie selon la
 // plateforme).
-function headerValue(headers: Record<string, string> | undefined, name: string): string | undefined {
+function headerValue(
+  headers: Record<string, string> | undefined,
+  name: string
+): string | undefined {
   if (!headers) return undefined;
   const wanted = name.toLowerCase();
   const key = Object.keys(headers).find((k) => k.toLowerCase() === wanted);
