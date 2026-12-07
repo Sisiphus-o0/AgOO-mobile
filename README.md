@@ -264,7 +264,7 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 
 ### Optimisation du code
 
-- [ ] Factoriser la gestion des erreurs et des états de chargement, aujourd'hui répétée dans chaque action de `BrowserScreen`.
+- [x] Gestion des erreurs et des états de chargement factorisée dans `BrowserScreen` : `runFileAction` (suppression, rappel, déplacement : indicateur sur la ligne, confirmation, dossier rafraîchi, erreur), `finish` / `fail` pour les actions longues, `folderChanged` pour rafraîchir un dossier modifié, même quitté entre-temps.
 - [ ] Remplacer l'aiguillage d'écrans fait à la main dans `App.tsx` par une vraie navigation (Expo Router).
 - [x] Ne plus détecter le conflit d'envoi en cherchant « existe déjà » dans le message d'erreur : utiliser un code d'erreur typé.
 - [x] Éviter de charger le fichier entier en mémoire lors de l'envoi (envoi natif depuis le fichier).

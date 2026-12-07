@@ -130,7 +130,10 @@ export default function BrowserScreen({
   const [items, setItems] = useState<ResourceItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [busyName, setBusyName] = useState<string | null>(null);
+  // Fichier visé par une action en cours (indicateur sur sa ligne). Par
+  // chemin et non par nom : un homonyme dans un autre dossier n'est pas
+  // concerné.
+  const [busyPath, setBusyPath] = useState<string | null>(null);
   const [movingItem, setMovingItem] = useState<ResourceItem | null>(null);
   // Action longue en cours (bandeau du bas) et confirmation qui suit.
   const [activity, setActivity] = useState<string | null>(null);
@@ -193,7 +196,7 @@ export default function BrowserScreen({
       });
       folderCache.set(target, list);
       setItems(list);
-    } catch (e: any) {
+    } catch (e) {
       if (!isCurrent() || isSessionExpiredError(e)) return;
       setError(userMessage(e));
     } finally {
@@ -224,6 +227,17 @@ export default function BrowserScreen({
   useEffect(() => {
     loadRef.current = load;
   }, [load]);
+
+  // Contenu d'un dossier modifié (action, envoi terminé) : relu s'il est
+  // affiché, sinon oublié du cache, pour être relu à la prochaine visite
+  // au lieu de montrer un contenu périmé.
+  const folderChanged = useCallback(
+    async (folder: string) => {
+      if (folder === pathRef.current) await loadRef.current();
+      else folderCache.delete(folder);
+    },
+    [folderCache]
+  );
 
   // Espace sur le serveur : relu à l'arrivée, à chaque ouverture du menu
   // et après ce qui le change (envoi, suppression, synchronisation). Les
@@ -257,11 +271,10 @@ export default function BrowserScreen({
       queue.addDoneListener((entry) => {
         if (entry.account !== uploadAccount) return;
         setDone(`« ${entry.name} » a été envoyé.`);
-        if (entry.folder === pathRef.current) loadRef.current();
-        else folderCache.delete(entry.folder);
+        folderChanged(entry.folder);
         refreshUsageRef.current();
       }),
-    [queue, uploadAccount, folderCache]
+    [queue, uploadAccount, folderChanged]
   );
 
   // L'envoi affiché dans sa feuille suit la file (avancement, état) ; la
@@ -302,9 +315,37 @@ export default function BrowserScreen({
     return () => clearTimeout(timer);
   }, [done]);
 
+  // Fin d'une action longue (bandeau du bas) : confirmation ou erreur.
   function finish(message: string) {
     setActivity(null);
     setDone(message);
+  }
+
+  function fail(e: unknown) {
+    setActivity(null);
+    showError(e);
+  }
+
+  // Action sur un fichier du dossier affiché : indicateur sur sa ligne
+  // pendant la demande, puis confirmation et dossier relu, ou alerte
+  // d'erreur. Le dossier est rafraîchi même si l'on en est sorti
+  // entre-temps (voir folderChanged).
+  async function runFileAction(
+    item: ResourceItem,
+    action: () => Promise<unknown>,
+    doneMessage: string
+  ) {
+    const folder = pathRef.current;
+    setBusyPath(item.path);
+    try {
+      await action();
+      setDone(doneMessage);
+      await folderChanged(folder);
+    } catch (e) {
+      showError(e);
+    } finally {
+      setBusyPath(null);
+    }
   }
 
   function openItem(item: ResourceItem) {
@@ -358,7 +399,7 @@ export default function BrowserScreen({
       return;
     }
     downloadingRef.current = item.name;
-    setBusyName(item.name);
+    setBusyPath(item.path);
     setActivity(`Téléchargement de « ${item.name} »…`);
     // Android : notification pendant le téléchargement (l'app peut passer
     // en arrière-plan sans que le transfert soit coupé).
@@ -384,13 +425,12 @@ export default function BrowserScreen({
           "Le fichier a été téléchargé, mais le partage n'est pas disponible sur cet appareil."
         );
       }
-    } catch (e: any) {
-      setActivity(null);
-      showError(e);
+    } catch (e) {
+      fail(e);
     } finally {
       downloadingRef.current = null;
       setTransferNotification('download', null);
-      setBusyName(null);
+      setBusyPath(null);
     }
   }
 
@@ -405,48 +445,37 @@ export default function BrowserScreen({
     );
   }
 
-  async function deleteItem(item: ResourceItem) {
-    setBusyName(item.name);
-    try {
-      await client.deleteFile(item.path);
-      setDone(`« ${item.name} » a été supprimé.`);
-      refreshUsage();
-      await load();
-    } catch (e: any) {
-      showError(e);
-    } finally {
-      setBusyName(null);
-    }
+  function deleteItem(item: ResourceItem) {
+    return runFileAction(
+      item,
+      async () => {
+        await client.deleteFile(item.path);
+        refreshUsage();
+      },
+      `« ${item.name} » a été supprimé.`
+    );
   }
 
-  async function requestUnarchive(item: ResourceItem) {
-    setBusyName(item.name);
-    try {
-      await client.requestUnarchive(item.path);
-      setDone(`Rappel demandé. « ${item.name} » sera disponible après la synchronisation.`);
-      await load();
-    } catch (e: any) {
-      showError(e);
-    } finally {
-      setBusyName(null);
-    }
+  function requestUnarchive(item: ResourceItem) {
+    return runFileAction(
+      item,
+      () => client.requestUnarchive(item.path),
+      `Rappel demandé. « ${item.name} » sera disponible après la synchronisation.`
+    );
   }
 
-  async function confirmMove(destinationFolder: string) {
+  function confirmMove(destinationFolder: string) {
     if (!movingItem) return;
     const item = movingItem;
     setMovingItem(null);
-    setBusyName(item.name);
-    try {
-      await client.moveFile(item.path, destinationFolder);
-      setDone(`« ${item.name} » a été déplacé.`);
-      folderCache.delete(destinationFolder);
-      await load();
-    } catch (e: any) {
-      showError(e);
-    } finally {
-      setBusyName(null);
-    }
+    return runFileAction(
+      item,
+      async () => {
+        await client.moveFile(item.path, destinationFolder);
+        folderCache.delete(destinationFolder);
+      },
+      `« ${item.name} » a été déplacé.`
+    );
   }
 
   async function handleSync() {
@@ -458,9 +487,8 @@ export default function BrowserScreen({
       folderCache.clear();
       refreshUsage();
       await load();
-    } catch (e: any) {
-      setActivity(null);
-      showError(e);
+    } catch (e) {
+      fail(e);
     }
   }
 
@@ -478,7 +506,7 @@ export default function BrowserScreen({
           pickedUri: file.uri,
           override,
         });
-      } catch (e: any) {
+      } catch (e) {
         discardPickedFile(file.uri);
         errors.push(
           `${file.name} : ${userMessage(e, 'copie impossible sur le téléphone (espace plein ?)')}`
@@ -590,10 +618,7 @@ export default function BrowserScreen({
     setTimeout(() => {
       client
         .deleteFile(removed.remotePath)
-        .then(() => {
-          if (removed.folder === pathRef.current) loadRef.current();
-          else folderCache.delete(removed.folder);
-        })
+        .then(() => folderChanged(removed.folder))
         .catch(() => {});
     }, 1000);
   }
@@ -781,7 +806,7 @@ export default function BrowserScreen({
           )
         }
         renderItem={({ item }) => (
-          <FileRow item={item} onPress={() => openItem(item)} busy={busyName === item.name} />
+          <FileRow item={item} onPress={() => openItem(item)} busy={busyPath === item.path} />
         )}
       />
 
