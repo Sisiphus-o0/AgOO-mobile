@@ -1,7 +1,7 @@
 import { Ionicons } from '@react-native-vector-icons/ionicons';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Sharing from 'expo-sharing';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -24,6 +24,7 @@ import {
   type Usage,
 } from '../agoo';
 import { discardPickedFile, localFileSize } from '../files';
+import { FolderCache } from '../folderCache';
 import {
   setTransferNotification,
   requestTransferNotificationPermission,
@@ -162,6 +163,12 @@ export default function BrowserScreen({
   // contenu d'un autre dossier que le dossier en cours.
   const pathRef = useRef(path);
   const loadSeq = useRef(0);
+  // Contenu des derniers dossiers ouverts : affiché aussitôt quand on y
+  // revient, puis relu sur le serveur (le rafraîchissement se voit en
+  // haut de la liste). Lié au client : un nouveau client (nouvelle
+  // connexion, autre compte) repart d'un cache vide.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const folderCache = useMemo(() => new FolderCache<ResourceItem>(), [client]);
   // Nom du fichier en cours de téléchargement : un seul à la fois, car
   // chaque téléchargement vide le dossier des précédents (files.ts).
   const downloadingRef = useRef<string | null>(null);
@@ -184,6 +191,7 @@ export default function BrowserScreen({
         if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
         return a.name.localeCompare(b.name);
       });
+      folderCache.set(target, list);
       setItems(list);
     } catch (e: any) {
       if (!isCurrent() || isSessionExpiredError(e)) return;
@@ -191,17 +199,21 @@ export default function BrowserScreen({
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [client, path]);
+  }, [client, path, folderCache]);
 
-  // Changement de dossier : on vide la liste immédiatement plutôt que de
-  // laisser l'ancien contenu sous le nouveau titre pendant le chargement.
-  const navigate = useCallback((next: string) => {
-    if (next === pathRef.current) return;
-    pathRef.current = next;
-    setItems([]);
-    setError(null);
-    setPath(next);
-  }, []);
+  // Changement de dossier : la liste prend tout de suite le contenu déjà
+  // connu de ce dossier (cache), ou se vide, plutôt que de laisser
+  // l'ancien contenu sous le nouveau titre pendant le chargement.
+  const navigate = useCallback(
+    (next: string) => {
+      if (next === pathRef.current) return;
+      pathRef.current = next;
+      setItems(folderCache.get(next) ?? []);
+      setError(null);
+      setPath(next);
+    },
+    [folderCache]
+  );
 
   useEffect(() => {
     load();
@@ -246,9 +258,10 @@ export default function BrowserScreen({
         if (entry.account !== uploadAccount) return;
         setDone(`« ${entry.name} » a été envoyé.`);
         if (entry.folder === pathRef.current) loadRef.current();
+        else folderCache.delete(entry.folder);
         refreshUsageRef.current();
       }),
-    [queue, uploadAccount]
+    [queue, uploadAccount, folderCache]
   );
 
   // L'envoi affiché dans sa feuille suit la file (avancement, état) ; la
@@ -427,6 +440,7 @@ export default function BrowserScreen({
     try {
       await client.moveFile(item.path, destinationFolder);
       setDone(`« ${item.name} » a été déplacé.`);
+      folderCache.delete(destinationFolder);
       await load();
     } catch (e: any) {
       showError(e);
@@ -440,6 +454,8 @@ export default function BrowserScreen({
     try {
       await client.synchronize();
       finish('Synchronisation lancée. Le serveur te préviendra une fois terminée.');
+      // L'état des fichiers (archivé, rappel) change partout.
+      folderCache.clear();
       refreshUsage();
       await load();
     } catch (e: any) {
@@ -576,6 +592,7 @@ export default function BrowserScreen({
         .deleteFile(removed.remotePath)
         .then(() => {
           if (removed.folder === pathRef.current) loadRef.current();
+          else folderCache.delete(removed.folder);
         })
         .catch(() => {});
     }, 1000);

@@ -23,7 +23,7 @@ Parcourir ses fichiers, envoyer, télécharger, rappeler depuis l'archive — de
 
 - **Connexion simple** — un seul champ pour le lien personnel reçu (`https://agoo.saitis.net/<identifiant>`), plus identifiant et mot de passe.
 - **Verrouillage par empreinte / visage** — identifiants chiffrés dans le trousseau de l'appareil (SecureStore). Si l'option est activée, l'app se verrouille à l'ouverture, après 1 min en arrière-plan et après 5 min sans activité (voir [Verrouillage](#verrouillage)).
-- **Navigation** dans l'arborescence, tri dossiers d'abord, tirer pour rafraîchir, bouton retour Android pour remonter d'un dossier. L'état de chaque fichier se lit d'un coup d'œil : disponible, **Archivé** (sur SSD, hors ligne) ou **Rappel en cours**.
+- **Navigation** dans l'arborescence, tri dossiers d'abord, tirer pour rafraîchir, bouton retour Android pour remonter d'un dossier. Un dossier déjà ouvert s'affiche aussitôt quand on y revient, puis se met à jour depuis le serveur. L'état de chaque fichier se lit d'un coup d'œil : disponible, **Archivé** (sur SSD, hors ligne) ou **Rappel en cours**.
 - **Menu d'un fichier** en feuille d'actions (bas de l'écran), identique sur iOS et Android.
 - **Apparence claire, sombre ou système** — menu ⋯ › Apparence ; « Système » (par défaut) suit le réglage du téléphone.
 - **Envoi** d'un ou plusieurs fichiers, avec proposition de remplacement si un fichier du même nom existe déjà, et avertissement s'ils ne tiennent pas dans le cache du serveur. Les envois passent par une **file d'attente enregistrée** : ils partent l'un après l'autre, par morceaux, et **reprennent là où ils s'étaient arrêtés** après une coupure réseau ou au prochain lancement de l'app. Avancement affiché en bas de l'écran (voir [Transferts](#transferts)).
@@ -153,6 +153,7 @@ App.tsx                      Machine à états (checking → locked/connecting �
 src/
 ├── agoo.ts                  Client REST agOO (AgooClient) + interface AgooApi (sans dépendance native)
 ├── files.ts                 Transferts natifs (expo-file-system) et nettoyage des fichiers temporaires
+├── folderCache.ts           Contenu des derniers dossiers ouverts (en mémoire), pour les réafficher aussitôt
 ├── transferQueue.ts         File d'envois (ordre, reprise, échecs), sans dépendance native
 ├── uploads.ts               File d'envois branchée sur l'appareil (fichiers, enregistrement, hooks)
 ├── transferNotification.ts  Notification de transfert Android (no-op sans le module natif)
@@ -186,6 +187,7 @@ test/
 ├── loginForm.test.ts        Tests du formulaire de connexion
 ├── usage.test.ts            Tests de l'espace de stockage (réponse du serveur, jauges)
 ├── credentials.test.ts      Tests des identifiants enregistrés (faux trousseau)
+├── folderCache.test.ts      Tests du cache des dossiers ouverts
 └── lock.test.ts             Tests des règles de verrouillage
 ```
 
@@ -266,7 +268,7 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 - [ ] Remplacer l'aiguillage d'écrans fait à la main dans `App.tsx` par une vraie navigation (Expo Router).
 - [x] Ne plus détecter le conflit d'envoi en cherchant « existe déjà » dans le message d'erreur : utiliser un code d'erreur typé.
 - [x] Éviter de charger le fichier entier en mémoire lors de l'envoi (envoi natif depuis le fichier).
-- [ ] Mettre en cache les listes de dossiers et limiter les rechargements complets.
+- [x] Cache des listes de dossiers : les 30 derniers dossiers ouverts sont gardés en mémoire (jamais sur l'appareil) et réaffichés aussitôt, pendant que le serveur est relu. Un dossier modifié ailleurs (envoi terminé, déplacement) est oublié ; une synchronisation vide tout le cache.
 - [x] Linter et formateur (ESLint avec les règles d'Expo, Prettier), lancés par l'intégration continue (`npm run lint`, aucun avertissement toléré). Configuration : `eslint.config.js`, `.prettierrc`.
 - [ ] Rendre le code compatible avec React Compiler, puis l'activer : les règles `react-hooks/refs` et `react-hooks/set-state-in-effect` sont désactivées dans `eslint.config.js` en attendant (11 cas, voulus aujourd'hui).
 - [ ] Passer au SDK 58 d'Expo (sorti) : **décision réservée au propriétaire du dépôt, Sisiphus-o0**. D'ici là, le projet reste sur le SDK 57, que cible `AGENTS.md`.
