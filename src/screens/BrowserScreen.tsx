@@ -1,6 +1,5 @@
 import { Ionicons } from '@react-native-vector-icons/ionicons';
 import * as DocumentPicker from 'expo-document-picker';
-import * as Sharing from 'expo-sharing';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -23,12 +22,11 @@ import {
   type ResourceItem,
   type Usage,
 } from '../agoo';
+import { downloadFraction, type DownloadSnapshot } from '../download';
+import { useDownloads } from '../downloads';
 import { discardPickedFile, localFileSize } from '../files';
 import { FolderCache } from '../folderCache';
-import {
-  setTransferNotification,
-  requestTransferNotificationPermission,
-} from '../transferNotification';
+import { requestTransferNotificationPermission } from '../transferNotification';
 import { pendingBytes, shouldDeleteRemoteAfterCancel, type TransferQueue } from '../transferQueue';
 import { useUploads, type UploadEntry, type UploadProgress } from '../uploads';
 import { fitsInCache, meter, uploadRoom, USAGE_CHECK_MS, within, type UsageState } from '../usage';
@@ -46,7 +44,15 @@ import {
 import ActionSheet, { type SheetAction } from '../ui/ActionSheet';
 import FileRow, { describeFile, fileState, FileTile } from '../ui/FileRow';
 import FolderHeader, { folderTitle, HeaderIconButton, parentPath } from '../ui/FolderHeader';
-import { EmptyState, ErrorNotice, Tag, TransferBar, UploadBar, WarningNotice } from '../ui/States';
+import {
+  DownloadBar,
+  EmptyState,
+  ErrorNotice,
+  Tag,
+  TransferBar,
+  UploadBar,
+  WarningNotice,
+} from '../ui/States';
 import StorageSummary from '../ui/StorageSummary';
 import FolderPickerModal from './FolderPickerModal';
 
@@ -59,6 +65,9 @@ type Props = {
   // App verrouillée : l'écran de verrouillage recouvre l'explorateur, mais
   // pas les fenêtres modales, qu'il faut donc fermer.
   locked?: boolean;
+  // App verrouillée, ou masquée parce qu'elle n'est plus au premier plan :
+  // rien ne doit s'ouvrir par-dessus.
+  hidden: boolean;
   // File d'envois (enregistrée, voir uploads.ts) et compte connecté.
   uploads: TransferQueue;
   uploadAccount: string;
@@ -93,13 +102,17 @@ function plural(n: number, one: string, many: string): string {
   return `${n} ${n > 1 ? many : one}`;
 }
 
+// « 50 % · 512 o sur 1,0 Ko »
+function describeProgress(done: number, total: number): string {
+  return `${Math.floor((done / total) * 100)} % · ${formatBytes(done)} sur ${formatBytes(total)}`;
+}
+
 // État d'un envoi, en une ligne (liste des envois).
 function describeUpload(entry: UploadEntry, progress?: UploadProgress): string {
   const destination = `vers ${folderTitle(entry.folder)}`;
   if (entry.state === 'running') {
     if (!progress || progress.total <= 0) return `Envoi en cours, ${destination}`;
-    const percent = Math.floor((progress.sent / progress.total) * 100);
-    return `${percent} % · ${formatBytes(progress.sent)} sur ${formatBytes(progress.total)}, ${destination}`;
+    return `${describeProgress(progress.sent, progress.total)}, ${destination}`;
   }
   if (entry.state === 'queued') return `En attente, ${destination}`;
   if (entry.failure === 'conflict')
@@ -108,6 +121,14 @@ function describeUpload(entry: UploadEntry, progress?: UploadProgress): string {
   if (entry.failure === 'unavailable')
     return "Le serveur ne répond pas. Nouvel essai au retour dans l'app.";
   return `Échec : ${entry.error ?? 'erreur inconnue'}`;
+}
+
+// Avancement d'un téléchargement, en une ligne.
+function describeDownload(download: DownloadSnapshot): string | undefined {
+  const { received, total } = download;
+  if (received === 0) return undefined;
+  if (total === null || downloadFraction(download) === null) return formatBytes(received);
+  return describeProgress(received, total);
 }
 
 const UPLOAD_ICONS: Record<UploadEntry['state'], SheetAction['icon']> = {
@@ -122,6 +143,7 @@ export default function BrowserScreen({
   isDemo,
   account,
   locked = false,
+  hidden,
   uploads: queue,
   uploadAccount,
 }: Props) {
@@ -187,9 +209,7 @@ export default function BrowserScreen({
   // connexion, autre compte) repart d'un cache vide.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const folderCache = useMemo(() => new FolderCache<ResourceItem>(), [client]);
-  // Nom du fichier en cours de téléchargement : un seul à la fois, car
-  // chaque téléchargement vide le dossier des précédents (files.ts).
-  const downloadingRef = useRef<string | null>(null);
+  const { downloads, download } = useDownloads(client, hidden);
 
   const load = useCallback(async () => {
     const target = path;
@@ -416,46 +436,21 @@ export default function BrowserScreen({
   }
 
   async function downloadItem(item: ResourceItem) {
-    if (downloadingRef.current !== null) {
-      Alert.alert(
-        'Téléchargement en cours',
-        `Attends la fin du téléchargement de « ${downloadingRef.current} » avant d'en lancer un autre.`
-      );
-      return;
-    }
-    downloadingRef.current = item.name;
-    setBusyPath(item.path);
-    setActivity(`Téléchargement de « ${item.name} »…`);
-    // Android : notification pendant le téléchargement (l'app peut passer
-    // en arrière-plan sans que le transfert soit coupé).
-    setTransferNotification('download', {
-      title: `Téléchargement de ${item.name}`,
-      text: '',
-      progress: null,
-      kind: 'download',
-    });
     try {
-      // Le fichier reste dans le cache de l'app jusqu'au prochain
-      // téléchargement, à la déconnexion ou au prochain démarrage : le
-      // supprimer dès la fermeture de la feuille de partage casserait les
-      // apps qui le lisent en différé (Android).
-      const file = await client.downloadFile(item.path, item.name);
-      setTransferNotification('download', null);
-      setActivity(null);
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(file.uri);
-      } else {
+      const outcome = await downloads.start(client, item);
+      if (outcome === 'busy') {
+        Alert.alert(
+          'Téléchargement en cours',
+          `Attends la fin du téléchargement de « ${downloads.busyWith} » avant d'en lancer un autre.`
+        );
+      } else if (outcome === 'unavailable') {
         Alert.alert(
           'Téléchargé',
           "Le fichier a été téléchargé, mais le partage n'est pas disponible sur cet appareil."
         );
       }
     } catch (e) {
-      fail(e);
-    } finally {
-      downloadingRef.current = null;
-      setTransferNotification('download', null);
-      setBusyPath(null);
+      showError(e);
     }
   }
 
@@ -846,7 +841,11 @@ export default function BrowserScreen({
           )
         }
         renderItem={({ item }) => (
-          <FileRow item={item} onPress={() => openItem(item)} busy={busyPath === item.path} />
+          <FileRow
+            item={item}
+            onPress={() => openItem(item)}
+            busy={item.path === busyPath || item.path === download?.path}
+          />
         )}
       />
 
@@ -865,6 +864,14 @@ export default function BrowserScreen({
           <Text style={styles.fabLabel}>Envoyer</Text>
         </Pressable>
         {notice && <TransferBar text={notice} done={ongoing === null} />}
+        {download && (
+          <DownloadBar
+            title={`Téléchargement de « ${download.name} »`}
+            detail={describeDownload(download)}
+            progress={downloadFraction(download)}
+            onCancel={() => downloads.cancel()}
+          />
+        )}
         {uploadBar}
       </View>
 

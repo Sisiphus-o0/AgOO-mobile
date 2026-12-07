@@ -233,6 +233,9 @@ export default function App() {
     return <View style={styles.center} />;
   }
 
+  // Contenu verrouillé, ou masqué parce que l'app n'est plus au premier plan.
+  const hidden = sessionLocked || (lockEnabled && !appActive);
+
   let screen: React.ReactNode = null;
   if (phase === 'checking' || phase === 'connecting') {
     screen = (
@@ -263,6 +266,7 @@ export default function App() {
         isDemo={isDemo}
         account={account}
         locked={sessionLocked}
+        hidden={hidden}
         uploads={uploads}
         uploadAccount={uploadAccount}
       />
@@ -278,8 +282,6 @@ export default function App() {
       />
     );
   }
-
-  const hidden = sessionLocked || (lockEnabled && !appActive);
 
   return (
     <SafeAreaProvider>

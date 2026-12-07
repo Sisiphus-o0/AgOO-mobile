@@ -3,11 +3,13 @@
 import { File } from 'expo-file-system';
 import {
   AgooError,
+  checkCancelled,
   isInFolder,
   NAME_TAKEN_MESSAGE,
   pathSegments,
   SAME_FOLDER_MESSAGE,
   type AgooApi,
+  type DownloadOptions,
   type LocalFile,
   type ResourceItem,
   type UploadOptions,
@@ -235,13 +237,7 @@ export class MockAgooClient implements AgooApi {
       );
     }
     opts.onCreated?.();
-    // Progression simulée (environ 3 s), annulable.
-    const steps = 12;
-    for (let i = 0; i <= steps; i++) {
-      if (opts.signal?.aborted) throw new AgooError('Envoi annulé', { cancelled: true });
-      opts.onProgress?.(Math.round((size * i) / steps), size);
-      if (i < steps) await delay(250);
-    }
+    await this.simulateTransfer(size, opts);
     if (existing) {
       existing.size = size;
     } else {
@@ -249,8 +245,15 @@ export class MockAgooClient implements AgooApi {
     }
   }
 
-  async downloadFile(path: string, fileName: string): Promise<LocalFile> {
+  async downloadFile(
+    path: string,
+    fileName: string,
+    opts: DownloadOptions = {}
+  ): Promise<LocalFile> {
     await delay(400);
+    const segments = pathSegments(path);
+    const node = this.findChildren(segments.slice(0, -1))?.find((n) => n.name === segments.at(-1));
+    await this.simulateTransfer(node?.size ?? 0, opts);
     // Même dossier et même assainissement du nom que le vrai client.
     const destination = prepareDownload(fileName);
     destination.create({ overwrite: true });
@@ -260,6 +263,16 @@ export class MockAgooClient implements AgooApi {
         `(Mode démo — aucun vrai serveur agOO n'est contacté.)\n`
     );
     return destination;
+  }
+
+  // Avancement simulé d'un transfert (environ 3 s), annulable.
+  private async simulateTransfer(size: number, { onProgress, signal }: DownloadOptions) {
+    const steps = 12;
+    for (let i = 0; i <= steps; i++) {
+      checkCancelled(signal);
+      onProgress?.(Math.round((size * i) / steps), size);
+      if (i < steps) await delay(250);
+    }
   }
 
   logout(): void {

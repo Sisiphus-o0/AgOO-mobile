@@ -123,7 +123,7 @@ téléphone se font après, avec l'APK (« À tester par toi »).
   - Tests : écriture interrompue à chaque étape, secours lu, ancienne liste ; reprise après 502 ; calcul avec une file ; délai
     dépassé.
 
-- [ ] **Lot 5 — Un téléchargement qui se suit et s'annule**
+- [x] ✅ **Lot 5 — Un téléchargement qui se suit et s'annule**
   - L'avancement (bandeau et notification Android) et un bouton « Annuler », par les options `onProgress` et `signal` de
     `File.createDownloadTask`. `totalBytes` vaut `-1` si le serveur ne donne pas la taille : prendre celle du fichier listé.
   - Annulé : aucune alerte, le fichier partiel est supprimé, un autre téléchargement peut partir aussitôt. La déconnexion et la
@@ -228,6 +228,15 @@ Début : lundi 07/12/2026, 18:25. Aucun nouveau lot (sauf le 9) après 22:25.
 - La place compte ce qui partira tout seul : en attente, reste de l'envoi en cours, échecs passagers. Pas les conflits ni les erreurs.
 - Ajouté en relisant : après une **déconnexion**, plus rien n'entre dans la file (un fichier choisi juste avant partait après coup).
   Après une **session perdue**, le fichier choisi attend la reconnexion.
+
+**Lot 5** (19:02 – 19:10) ✅
+- Lu dans le code natif d'expo-file-system (Android) : un téléchargement annulé **ne répond parfois jamais**. L'annulation prend donc
+  effet tout de suite dans l'app, sans attendre le transfert, et chaque téléchargement a son propre dossier : un transfert qui traîne
+  ne peut pas toucher au fichier du suivant.
+- La feuille de partage attend aussi quand l'app est **masquée** (arrière-plan, verrouillage activé) : le verrouillage ne se décide
+  qu'au retour, la feuille se serait ouverte avant.
+- Nouveaux modules : `src/download.ts` (la logique, testée avec Node) et `src/downloads.ts` (le branchement).
+- La démo simule un téléchargement de 3 s, pour pouvoir l'annuler.
 
 ## Bilan
 

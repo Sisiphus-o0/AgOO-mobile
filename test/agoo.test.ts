@@ -23,6 +23,7 @@ import {
   TIMEOUT_MESSAGE,
   UNEXPECTED_ERROR_MESSAGE,
   userMessage,
+  type DownloadResult,
   type FileTransfer,
 } from '../src/agoo.ts';
 
@@ -120,9 +121,9 @@ function setup(
       });
       return transfer.upload(url, uri, o);
     },
-    download: (url, name, headers) => {
+    download: (url, name, headers, o) => {
       transferCalls.push({ kind: 'download', url, headers: { ...headers } });
-      return transfer.download(url, name, headers);
+      return transfer.download(url, name, headers, o);
     },
   };
 
@@ -1085,6 +1086,85 @@ describe('téléchargement (point 5)', () => {
       assert.equal(e.cause, cause); // gardé pour le débogage
       return true;
     });
+  });
+
+  it('transmet l’avancement, tel que le transfert natif le donne', async () => {
+    const progress: [number, number][] = [];
+    const { client } = setup(
+      withLogin(() => text('', 500)),
+      {
+        transfer: {
+          download: async (_url, _name, _headers, o) => {
+            o?.onProgress?.(10, -1);
+            o?.onProgress?.(20, 40);
+            return { status: 200, file: { uri: 'file:///x' } };
+          },
+        },
+      }
+    );
+    await client.login();
+    await client.downloadFile('a.txt', 'a.txt', {
+      onProgress: (received, total) => progress.push([received, total]),
+    });
+    assert.deepEqual(progress, [
+      [10, -1],
+      [20, 40],
+    ]);
+  });
+
+  describe('annulation', () => {
+    // `download` joue le transfert natif et peut annuler le téléchargement.
+    function cancelSetup(
+      handler: Handler,
+      download: (abort: () => void) => Promise<DownloadResult>
+    ) {
+      const controller = new AbortController();
+      const made = setup(handler, {
+        transfer: { download: () => download(() => controller.abort()) },
+      });
+      const run = () => made.client.downloadFile('a.txt', 'a.txt', { signal: controller.signal });
+      return { ...made, controller, run };
+    }
+
+    it('avant : aucun transfert', async () => {
+      const { client, controller, transferCalls, run } = cancelSetup(
+        withLogin(() => text('')),
+        async () => ({ status: 200 })
+      );
+      await client.login();
+      controller.abort();
+      await assert.rejects(run(), isCancelledError);
+      assert.equal(transferCalls.length, 0);
+    });
+
+    it('pendant : « annulé », pas une erreur réseau', async () => {
+      const { client, run, expired } = cancelSetup(
+        withLogin(() => text('')),
+        async (abort) => {
+          abort();
+          throw new Error('The operation was aborted.');
+        }
+      );
+      await client.login();
+      await assert.rejects(run(), isCancelledError);
+      assert.deepEqual(expired, []);
+    });
+
+    for (const status of [401, 502]) {
+      it(`pendant la reprise après un ${status} : le transfert n’est pas relancé`, async () => {
+        const { client, transferCalls, run, expired } = cancelSetup(
+          withLogin(() => text('ok')),
+          async (abort) => {
+            abort();
+            return { status };
+          }
+        );
+        await client.login();
+        await assert.rejects(run(), isCancelledError);
+        assert.equal(transferCalls.length, 1);
+        assert.deepEqual(expired, []);
+      });
+    }
   });
 
   it('extrait le code HTTP des erreurs d’expo-file-system', () => {

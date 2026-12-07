@@ -9,9 +9,11 @@ import {
   type AgooConfig,
   type FileTransfer,
 } from './agoo';
+import { untilAborted } from './download';
 
-// Sous-dossier du cache réservé aux téléchargements : il est vidé avant
-// chaque nouveau téléchargement, à la déconnexion et au démarrage.
+// Sous-dossier du cache réservé aux téléchargements, un dossier pour chacun :
+// il est vidé avant chaque nouveau téléchargement, à la déconnexion et au
+// démarrage.
 const DOWNLOADS_DIR = 'agoo-downloads';
 // Dossier où expo-document-picker copie les fichiers choisis
 // (copyToCacheDirectory: true), sur iOS comme sur Android.
@@ -21,6 +23,10 @@ const CHUNKS_DIR = 'agoo-chunks';
 // Taille des blocs lus puis écrits pour préparer un morceau : la mémoire
 // utilisée reste faible quelle que soit la taille du morceau.
 const COPY_BLOCK_SIZE = 1024 * 1024;
+
+function uniqueName(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
 
 function stripTrailingSlashes(uri: string): string {
   return uri.replace(/\/+$/, '');
@@ -72,7 +78,7 @@ export function clearTemporaryFiles(): void {
 function writeChunk(source: File, offset: number, length: number): File {
   const dir = chunksDirectory();
   dir.create({ intermediates: true, idempotent: true });
-  const chunk = new File(dir, `chunk-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  const chunk = new File(dir, uniqueName('chunk'));
   chunk.create({ overwrite: true });
   const input = source.open(FileMode.ReadOnly);
   const output = chunk.open(FileMode.WriteOnly);
@@ -141,8 +147,7 @@ export function discardPickedFile(uri: string): void {
 // Fichier de destination d'un téléchargement : nom assaini et dossier
 // vérifié, pour qu'un nom venu du serveur (« ../../x », « a/b »...) ne
 // puisse pas faire écrire en dehors du dossier des téléchargements.
-export function downloadDestination(fileName: string): File {
-  const dir = downloadsDirectory();
+function downloadDestination(dir: Directory, fileName: string): File {
   const destination = new File(dir, safeLocalFileName(fileName));
   if (stripTrailingSlashes(destination.parentDirectory.uri) !== stripTrailingSlashes(dir.uri)) {
     throw new AgooError(`Nom de fichier refusé : ${fileName}`);
@@ -150,11 +155,19 @@ export function downloadDestination(fileName: string): File {
   return destination;
 }
 
-// Prépare un dossier de téléchargements vide et renvoie la destination.
+// Prépare un dossier vide et renvoie la destination. Ce dossier ne sert qu'à
+// ce téléchargement : un précédent, annulé mais pas encore arrêté, ne peut
+// pas toucher à son fichier (même nom compris).
 export function prepareDownload(fileName: string): File {
   clearDownloads();
-  downloadsDirectory().create({ intermediates: true, idempotent: true });
-  return downloadDestination(fileName);
+  const dir = new Directory(downloadsDirectory(), uniqueName('download'));
+  dir.create({ intermediates: true, idempotent: true });
+  return downloadDestination(dir, fileName);
+}
+
+// Supprime un fichier téléchargé, avec son dossier.
+export function discardDownload(uri: string): void {
+  if (isInside(uri, downloadsDirectory())) removeDirectory(new File(uri).parentDirectory);
 }
 
 export const nativeTransfer: FileTransfer = {
@@ -190,18 +203,30 @@ export const nativeTransfer: FileTransfer = {
     }
   },
 
-  async download(url, fileName, headers) {
+  async download(url, fileName, headers, { onProgress, signal } = {}) {
     const destination = prepareDownload(fileName);
     try {
-      const file = await File.createDownloadTask(url, destination, { headers }).downloadAsync();
+      const task = File.createDownloadTask(url, destination, {
+        headers,
+        signal,
+        onProgress: onProgress && ((p) => onProgress(p.bytesWritten, p.totalBytes)),
+      });
+      const downloading = task.downloadAsync();
+      // Annulé : ce que le transfert écrit encore avant de s'arrêter vraiment
+      // est supprimé à son tour.
+      const cleanUp = () => {
+        if (signal?.aborted) discardDownload(destination.uri);
+      };
+      downloading.then(cleanUp, cleanUp);
+      const file = await untilAborted(downloading, signal);
       return { status: 200, file: file ?? undefined };
     } catch (e: any) {
+      discardDownload(destination.uri); // fichier partiel éventuel
       // Une réponse HTTP d'erreur (401, 502...) est rapportée par un
       // statut, comme pour fetch, afin que le client applique le même
       // traitement (session expirée, réveil du serveur).
       const status = httpStatusFromDownloadError(e?.message);
       if (status === null) throw e;
-      clearDownloads(); // fichier partiel éventuel (Android)
       return { status };
     }
   },

@@ -97,9 +97,22 @@ export interface FileTransfer {
     }
   ): Promise<ChunkResult>;
   // Télécharge `url` dans le cache de l'app sous le nom `fileName`
-  // (assaini par l'implémentation, voir safeLocalFileName).
-  download(url: string, fileName: string, headers: Record<string, string>): Promise<DownloadResult>;
+  // (assaini par l'implémentation, voir safeLocalFileName). Annulé, il
+  // rejette aussitôt et ne laisse pas de fichier.
+  download(
+    url: string,
+    fileName: string,
+    headers: Record<string, string>,
+    opts?: DownloadOptions
+  ): Promise<DownloadResult>;
 }
+
+// Options d'un téléchargement (downloadFile).
+export type DownloadOptions = {
+  // Octets reçus / taille annoncée par le serveur (-1 s'il ne la donne pas).
+  onProgress?: (received: number, total: number) => void;
+  signal?: AbortSignal;
+};
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -216,6 +229,11 @@ export const UNEXPECTED_ERROR_MESSAGE = 'Une erreur inattendue est survenue.';
 // en anglais : il est remplacé par `fallback`.
 export function userMessage(e: unknown, fallback: string = UNEXPECTED_ERROR_MESSAGE): string {
   return e instanceof AgooError ? e.message : fallback;
+}
+
+// Arrête un transfert annulé.
+export function checkCancelled(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new AgooError('Transfert annulé', { cancelled: true });
 }
 
 export function isCancelledError(e: unknown): boolean {
@@ -335,7 +353,7 @@ export interface AgooApi {
   getUsage(): Promise<Usage>;
   // La taille déclarée au serveur est toujours celle du fichier local.
   uploadFile(remotePath: string, localUri: string, opts?: UploadOptions): Promise<void>;
-  downloadFile(path: string, fileName: string): Promise<LocalFile>;
+  downloadFile(path: string, fileName: string, opts?: DownloadOptions): Promise<LocalFile>;
   logout(): void;
 }
 
@@ -545,8 +563,10 @@ export class AgooClient implements AgooApi {
     let wakes = 0;
     let renewed = false;
     for (;;) {
-      // Une opération en plusieurs requêtes s'arrête à la fin de la session.
+      // Une opération en plusieurs requêtes s'arrête à la fin de la session,
+      // ou dès qu'elle est annulée.
       this.checkSession(session);
+      checkCancelled(opts.signal);
       const token = opts.isLogin ? null : this.ensureAuth();
       const headers: Record<string, string> = { ...opts.headers };
       if (token) headers['X-Auth'] = token;
@@ -556,9 +576,7 @@ export class AgooClient implements AgooApi {
         result = await send(headers);
       } catch (e: any) {
         if (e instanceof AgooError) throw e;
-        if (opts.signal?.aborted) {
-          throw new AgooError('Envoi annulé', { cancelled: true });
-        }
+        checkCancelled(opts.signal);
         throw new AgooError(NETWORK_MESSAGE, { network: true, cause: e });
       }
 
@@ -578,7 +596,7 @@ export class AgooClient implements AgooApi {
         if (wakes === MAX_ATTEMPTS) throw new AgooError(UNAVAILABLE_MESSAGE, { status });
         const wakeError = await this.wakeInstance();
         if (wakeError) throw new AgooError(wakeFailedMessage(wakeError), { status });
-        await delay(this.wakeWaitMs);
+        await delay(this.wakeWaitMs, opts.signal);
         // L'instance a redémarré : l'ancien jeton n'est plus valable.
         if (!opts.isLogin) await this.reconnect(token, RELOGIN_FAILED_MESSAGE);
         continue;
@@ -682,13 +700,20 @@ export class AgooClient implements AgooApi {
 
   // Téléchargement natif, traité comme les autres requêtes : réveil du
   // serveur sur 502, reconnexion sur 401, puis nouvelle tentative.
-  async downloadFile(path: string, fileName: string): Promise<LocalFile> {
+  async downloadFile(
+    path: string,
+    fileName: string,
+    opts: DownloadOptions = {}
+  ): Promise<LocalFile> {
     this.ensureAuth();
     const url = this.rawUrl(path);
-    const file = await this.withRetries(async (headers) => {
-      const res = await this.transfer.download(url, fileName, headers);
-      return { status: res.status, value: res.file };
-    });
+    const file = await this.withRetries(
+      async (headers) => {
+        const res = await this.transfer.download(url, fileName, headers, opts);
+        return { status: res.status, value: res.file };
+      },
+      { signal: opts.signal }
+    );
     if (!file) throw new AgooError('Téléchargement interrompu');
     return file;
   }
@@ -800,10 +825,6 @@ export class AgooClient implements AgooApi {
       throw new AgooError('Fichier local introuvable ou illisible.', { cause: e });
     }
 
-    const checkCancelled = () => {
-      if (signal?.aborted) throw new AgooError('Envoi annulé', { cancelled: true });
-    };
-
     let offset = 0;
     if (opts.resume) {
       const state = await this.uploadState(tusPath, remotePath, size);
@@ -826,7 +847,7 @@ export class AgooClient implements AgooApi {
     let failures = 0;
     // do...while : un fichier vide est tout de même envoyé (un PATCH vide).
     do {
-      checkCancelled();
+      checkCancelled(signal);
       const length = Math.min(this.uploadChunkSize, size - offset);
       const start = offset;
       try {
@@ -859,11 +880,11 @@ export class AgooClient implements AgooApi {
         failures = 0;
         opts.onProgress?.(offset, size);
       } catch (e) {
-        checkCancelled();
+        checkCancelled(signal);
         if (!isRecoverableChunkError(e) || failures >= this.uploadRetryDelaysMs.length) throw e;
         await delay(this.uploadRetryDelaysMs[failures], signal);
         failures += 1;
-        checkCancelled();
+        checkCancelled(signal);
         const state = await this.uploadState(tusPath, remotePath, size);
         if (state === 'complete') {
           offset = size;

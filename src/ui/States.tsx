@@ -1,6 +1,6 @@
 import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View, type ViewProps } from 'react-native';
 import { fonts, makeStyles, radius, space, useTheme } from '../theme';
 import Button, { type IconName } from './Button';
 
@@ -82,7 +82,7 @@ export function Tag({ text }: { text: string }) {
   );
 }
 
-// Action en cours (envoi, téléchargement...) ou qui vient d'aboutir
+// Action en cours (synchronisation...) ou qui vient d'aboutir
 // (done), affichée en bas de l'écran.
 export function TransferBar({ text, done = false }: { text: string; done?: boolean }) {
   const { colors } = useTheme();
@@ -97,6 +97,87 @@ export function TransferBar({ text, done = false }: { text: string; done?: boole
       <Text style={styles.transferText} numberOfLines={2}>
         {text}
       </Text>
+    </View>
+  );
+}
+
+// Téléchargement en cours, affiché en bas de l'écran : son avancement, et un
+// bouton pour l'annuler.
+export function DownloadBar({
+  title,
+  detail,
+  progress,
+  onCancel,
+}: {
+  title: string;
+  detail?: string;
+  progress: number | null; // 0 à 1, null si inconnu
+  onCancel: () => void;
+}) {
+  const { colors } = useTheme();
+  const styles = useStyles();
+  const percent = toPercent(progress);
+  return (
+    <View style={[styles.transfer, styles.upload]}>
+      <View style={styles.uploadRow}>
+        <ActivityIndicator color={colors.onInverse} />
+        <BarText
+          title={title}
+          detail={detail}
+          accessible
+          accessibilityRole="progressbar"
+          {...barAccessibility(title, detail, percent)}
+        />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Annuler le téléchargement"
+          onPress={onCancel}
+          hitSlop={12}
+          style={({ pressed }) => pressed && styles.uploadPressed}
+        >
+          <Text style={styles.cancel}>Annuler</Text>
+        </Pressable>
+      </View>
+      <ProgressTrack percent={percent} />
+    </View>
+  );
+}
+
+// Avancement en pourcentage entier, ou null s'il est inconnu.
+function toPercent(progress: number | null): number | null {
+  return progress === null ? null : Math.round(Math.min(1, Math.max(0, progress)) * 100);
+}
+
+// Ce qu'un lecteur d'écran dit d'un bandeau d'avancement.
+function barAccessibility(title: string, detail: string | undefined, percent: number | null) {
+  return {
+    accessibilityLabel: [title, detail].filter(Boolean).join('. '),
+    accessibilityValue: percent === null ? undefined : { min: 0, max: 100, now: percent },
+  };
+}
+
+// Titre et détail d'un bandeau d'avancement.
+function BarText({ title, detail, ...rest }: { title: string; detail?: string } & ViewProps) {
+  const styles = useStyles();
+  return (
+    <View style={styles.uploadText} {...rest}>
+      <Text style={styles.transferText} numberOfLines={1}>
+        {title}
+      </Text>
+      {detail && (
+        <Text style={styles.uploadDetail} numberOfLines={1}>
+          {detail}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function ProgressTrack({ percent }: { percent: number | null }) {
+  const styles = useStyles();
+  return (
+    <View style={styles.track}>
+      <View style={[styles.fill, { width: `${percent ?? 0}%` }]} />
     </View>
   );
 }
@@ -119,13 +200,12 @@ export function UploadBar({
 }) {
   const { colors } = useTheme();
   const styles = useStyles();
-  const percent = progress === null ? null : Math.round(Math.min(1, Math.max(0, progress)) * 100);
+  const percent = toPercent(progress);
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={[title, detail].filter(Boolean).join('. ')}
       accessibilityHint="Affiche la liste des envois"
-      accessibilityValue={percent === null ? undefined : { min: 0, max: 100, now: percent }}
+      {...barAccessibility(title, detail, percent)}
       onPress={onPress}
       style={({ pressed }) => [styles.transfer, styles.upload, pressed && styles.uploadPressed]}
     >
@@ -139,23 +219,10 @@ export function UploadBar({
             color={colors.onInverse}
           />
         )}
-        <View style={styles.uploadText}>
-          <Text style={styles.transferText} numberOfLines={1}>
-            {title}
-          </Text>
-          {detail && (
-            <Text style={styles.uploadDetail} numberOfLines={1}>
-              {detail}
-            </Text>
-          )}
-        </View>
+        <BarText title={title} detail={detail} />
         <Ionicons name="chevron-up" size={20} color={colors.onInverse} />
       </View>
-      {state === 'running' && (
-        <View style={styles.track}>
-          <View style={[styles.fill, { width: `${percent ?? 0}%` }]} />
-        </View>
-      )}
+      {state === 'running' && <ProgressTrack percent={percent} />}
     </Pressable>
   );
 }
@@ -225,6 +292,7 @@ const useStyles = makeStyles(({ colors }) => ({
     color: colors.onInverse,
     opacity: 0.8,
   },
+  cancel: { fontFamily: fonts.semibold, fontSize: 15, color: colors.onInverse },
   // Barre d'avancement fine, en bas du bandeau.
   track: {
     height: 3,
