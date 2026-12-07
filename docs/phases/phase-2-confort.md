@@ -124,7 +124,7 @@ téléphone, ce que des tests ne peuvent qu'imiter. Il est à part, pour ne rien
   - Tests : les requêtes envoyées, une à une, égales à la liste annoncée ; liste changée pendant la question ; dossier glissé dans la
     sélection : aucune requête ; 404 ; arrêt sur coupure au milieu ; refus et verrouillage : aucune requête.
 
-- [ ] **Lot 5 — Enregistrer la sélection sur le téléphone** (demande le lot 3 ✅)
+- [x] **Lot 5 ✅ — Enregistrer la sélection sur le téléphone** (demande le lot 3 ✅)
   - « Enregistrer » demande un dossier du téléphone (`Directory.pickDirectoryAsync`), puis télécharge les fichiers disponibles l'un après
     l'autre, par le `DownloadManager` : un seul téléchargement à la fois reste la règle. Bandeau et notification : « 2 sur 5 » et
     l'avancement ; « Annuler » arrête tout, ce qui est déjà enregistré reste.
@@ -201,23 +201,34 @@ Quand tu pourras, avec l'APK de la CI (onglet **Actions › APK Android**). Rien
   coupé plusieurs fois) ou quand il est relancé autrement ; jamais parce qu'un essai du minuteur a échoué.
 - La liste des envois dit « Connexion perdue. L'envoi repartira de lui-même. », au lieu de promettre le seul retour dans l'app.
 
-**Lot 2** (22:31 – 22:37) ✅
+**Lot 2** (22:31 – 22:36) ✅
 - La logique est dans `src/folderView.ts` ; la liste de l'explorateur est sortie dans `src/browser/FileList.tsx` (`BrowserScreen.tsx` : 457 lignes).
 - Choix faits seul : le tri n'a plus de `localeCompare` du tout, sélecteur de dossier compris ; « œ » se trouve en tapant « oe » ; le clavier de
   la recherche se ferme quand l'app se verrouille (il serait resté par-dessus l'écran verrouillé).
 - La démo a un dossier « Photos » de huit fichiers, archivés ou non.
 
-**Lot 3** (22:36 – 22:45) ✅
+**Lot 3** (22:36 – 22:44) ✅
 - L'action fichier par fichier est dans `src/batch.ts` ; le choix et ses actions dans `src/browser/useSelection.ts` et `useSelectionActions.ts`.
 - Choix faits seul : « Annuler » (ou le bouton retour) pendant une action l'arrête aussi, une fois le fichier en cours terminé ; le verrouillage,
   lui, la laisse finir, comme pour un envoi. Après un rappel, les fichiers choisis qui n'étaient pas archivés ne le sont plus.
 - Vu dans le code de React Native : si l'appui long n'était plus géré une fois le choix commencé, relever le doigt décocherait le fichier. Les
   tests ne le reproduisent pas, un commentaire le dit dans `BrowserScreen.tsx`. À vérifier sur un téléphone.
 
-**Lot 4** (22:44 – 22:52) ✅
+**Lot 4** (22:43 – 22:48) ✅
 - Avant chaque requête, le fichier est revérifié : pas un dossier d'après la liste où il a été choisi ni d'après la dernière lue, et directement
   dans le dossier affiché. Un « fichier » annoncé par le serveur au chemin « / » (la racine) est donc refusé.
 - Vu par la relecture : la suppression d'un seul fichier n'avait pas cette dernière garde. `deleteFile` refuse maintenant lui-même la racine.
+
+**Lot 5** (22:48 – 23:05) ✅
+- Les noms et la copie sont dans `src/saveFolder.ts`, l'enchaînement dans le `DownloadManager`. `download.ts` et `saveFolder.ts` importent déjà
+  d'autres modules avec l'extension `.ts`, comme le prévoit le lot 7.
+- Choix faits seul :
+  - rien n'est jamais supprimé dans le dossier de la personne, même une copie interrompue par un disque plein : le message dit que le fichier
+    est incomplet. Effacer à une adresse `content://` sans pouvoir l'essayer serait trop risqué ;
+  - la notification ne disparaît pas entre deux fichiers : Android interdit de la relancer depuis l'arrière-plan ;
+  - « Annuler » pendant une copie la laisse finir, sinon le téléchargement suivant viderait le cache sous elle ;
+  - app verrouillée au retour du sélecteur de dossier (il la met en arrière-plan) : l'enregistrement se fait quand même.
+- Un test mal écrit tournait sans fin quand on cassait exprès le code : réécrit (5 minutes perdues).
 
 ## Bilan
 

@@ -138,4 +138,25 @@ describe('annulation', () => {
     assert.deepEqual(tried(), []);
     assert.deepEqual(result.remaining, FILES);
   });
+
+  it('une erreur due à l’annulation n’en est pas une', async () => {
+    const { action } = setup({ b: new AgooError('annulé', { cancelled: true }) });
+    const controller = new AbortController();
+    const result = await runBatch(FILES, action, {
+      signal: controller.signal,
+      onStart: (rank) => rank === 2 && controller.abort(),
+    });
+    assert.deepEqual(result, { done: ['a'], remaining: ['b', 'c', 'd'], error: undefined });
+  });
+
+  it('une vraie erreur, elle, est rapportée même après l’annulation', async () => {
+    const error = refused();
+    const { action } = setup({ b: error });
+    const controller = new AbortController();
+    const result = await runBatch(FILES, action, {
+      signal: controller.signal,
+      onStart: (rank) => rank === 2 && controller.abort(),
+    });
+    assert.deepEqual(result, { done: ['a'], remaining: ['b', 'c', 'd'], error });
+  });
 });

@@ -9,7 +9,7 @@ import FolderTools from '../browser/FolderTools';
 import MenuSheets, { logoutLabel, type Account } from '../browser/MenuSheets';
 import SelectionBar from '../browser/SelectionBar';
 import SendButton, { SEND_BUTTON_HEIGHT } from '../browser/SendButton';
-import { describeDownload } from '../browser/transferTexts';
+import { busyDownload, describeDownload, downloadTitle } from '../browser/transferTexts';
 import UploadsBar from '../browser/UploadsBar';
 import UploadSheets from '../browser/UploadSheets';
 import { useCacheRoom } from '../browser/useCacheRoom';
@@ -112,10 +112,11 @@ export default function BrowserScreen({
   const [bottomHeight, setBottomHeight] = useState(SEND_BUTTON_HEIGHT);
 
   const selection = useSelection(path, view.visible, locked);
-  const { actions, batchProgress, cancel } = useSelectionActions({
+  const { actions, busy, batchProgress, cancel } = useSelectionActions({
     client,
     sheets,
     selection,
+    downloads,
     measureRoom,
     folder,
     refreshUsage,
@@ -192,10 +193,7 @@ export default function BrowserScreen({
     try {
       const outcome = await downloads.start(client, item);
       if (outcome === 'busy') {
-        tell(
-          'Téléchargement en cours',
-          `Attends la fin du téléchargement de « ${downloads.busyWith} » avant d'en lancer un autre.`
-        );
+        sheets.ask(busyDownload(downloads.busyWith));
       } else if (outcome === 'unavailable') {
         tell(
           'Téléchargé',
@@ -367,14 +365,14 @@ export default function BrowserScreen({
         onLayout={(e) => setBottomHeight(e.nativeEvent.layout.height)}
       >
         {selection.active ? (
-          <SelectionBar actions={actions} busy={batchProgress !== null} />
+          <SelectionBar actions={actions} busy={busy} />
         ) : (
           <SendButton onPress={pickFiles} />
         )}
         {notice && <TransferBar text={notice} done={ongoing === null} />}
         {download && (
           <DownloadBar
-            title={`Téléchargement de « ${download.name} »`}
+            title={downloadTitle(download)}
             detail={describeDownload(download)}
             progress={downloadFraction(download)}
             onCancel={() => downloads.cancel()}

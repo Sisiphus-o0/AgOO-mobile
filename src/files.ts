@@ -10,6 +10,7 @@ import {
   type FileTransfer,
 } from './agoo';
 import { untilAborted } from './download';
+import { SaveFolder } from './saveFolder';
 
 // Sous-dossier du cache réservé aux téléchargements, un dossier pour chacun :
 // il est vidé avant chaque nouveau téléchargement, à la déconnexion et au
@@ -168,6 +169,42 @@ export function prepareDownload(fileName: string): File {
 // Supprime un fichier téléchargé, avec son dossier.
 export function discardDownload(uri: string): void {
   if (isInside(uri, downloadsDirectory())) removeDirectory(new File(uri).parentDirectory);
+}
+
+// Dossier du téléphone, choisi dans le sélecteur du système ; null si la
+// personne y renonce. Rejette si le dossier est inutilisable.
+export async function pickSaveFolder(): Promise<SaveFolder | null> {
+  let folder: Directory;
+  try {
+    folder = await Directory.pickDirectoryAsync();
+  } catch (e: any) {
+    if (/cancel/i.test(`${e?.code} ${e?.message}`)) return null;
+    throw e;
+  }
+  return new SaveFolder({
+    names: () => folder.list().flatMap(possibleNames),
+    // Vers le dossier lui-même : sur Android, son adresse (content://) ne
+    // permet pas de construire le chemin d'un fichier. `copy` et non copySync,
+    // qui bloquerait l'écran.
+    copy: (uri) => new File(uri).copy(folder),
+    rename(uri, name) {
+      const file = new File(uri);
+      file.moveSync(new File(file.parentDirectory, name));
+      return file.uri;
+    },
+  });
+}
+
+// Nom d'un élément d'un dossier choisi. Sur Android, il se lit dans une adresse
+// comme « primary:Download/a.pdf », ou « primary:a.pdf » à la racine du
+// stockage : dans le doute, les deux lectures.
+function possibleNames(entry: File | Directory): string[] {
+  try {
+    const { name } = entry;
+    return [name, name.slice(name.lastIndexOf(':') + 1)];
+  } catch {
+    return []; // adresse indéchiffrable
+  }
 }
 
 export const nativeTransfer: FileTransfer = {

@@ -1,11 +1,12 @@
 // Téléchargement en cours : un seul à la fois (chaque téléchargement vide le
-// dossier des précédents, voir files.ts), avec son avancement, son annulation
-// et le partage du fichier reçu.
+// dossier des précédents, voir files.ts), avec son avancement, son annulation,
+// et le partage du fichier reçu ou son enregistrement sur le téléphone.
 //
-// Comme transferQueue.ts, ce module n'a aucune dépendance à l'exécution :
-// partage, fichiers et notification lui sont fournis (src/downloads.ts pour
-// l'app, des faux pour les tests).
-import type { AgooApi } from './agoo';
+// Aucune dépendance native : partage, fichiers et notification lui sont fournis
+// (src/downloads.ts pour l'app, des faux pour les tests).
+import type { AgooApi, LocalFile } from './agoo';
+import { runBatch, type BatchResult } from './batch.ts';
+import type { SaveFolder } from './saveFolder';
 import type { TransferNotifier } from './transferQueue';
 
 export type DownloadTarget = { path: string; name: string; size: number };
@@ -17,7 +18,11 @@ export type DownloadSnapshot = {
   name: string;
   received: number;
   total: number | null;
+  // Enregistrement de plusieurs fichiers : celui-ci est le 2e sur 5.
+  step?: Step;
 };
+
+type Step = { rank: number; count: number };
 
 // unavailable : reçu, mais le partage n'existe pas sur cet appareil.
 // busy : refusé, un autre est en cours (busyWith).
@@ -31,7 +36,9 @@ type Deps = {
   notifier?: TransferNotifier;
 };
 
-type Job = { target: DownloadTarget; abort: AbortController };
+// name : le fichier dont on s'occupe (voir receive).
+// copying : le fichier reçu est en train d'être copié dans le dossier choisi.
+type Job = { name: string; abort: AbortController; copying: boolean };
 
 const MB = 1024 ** 2;
 
@@ -41,13 +48,21 @@ export function downloadFraction({ received, total }: DownloadSnapshot): number 
   return total === null || received > total ? null : received / total;
 }
 
+// total : la taille annoncée par le serveur (-1 s'il ne la donne pas), sinon
+// celle de la liste.
+function progressWith(target: DownloadTarget, received: number, total: number): DownloadSnapshot {
+  const { path, name, size } = target;
+  const known = total > 0 ? total : size;
+  return { path, name, received, total: known > 0 ? known : null };
+}
+
 // Résultat d'une promesse, ou rejet dès l'annulation : un transfert natif
 // annulé ne rend pas toujours la main (sur Android, expo-file-system oublie
 // de répondre si des octets arrivent à cet instant).
 export function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
   return new Promise((resolve, reject) => {
-    const onAbort = () => reject(new Error('annulé'));
+    const onAbort = () => reject(Object.assign(new Error('annulé'), { cancelled: true }));
     if (signal.aborted) onAbort();
     signal.addEventListener('abort', onAbort, { once: true });
     promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
@@ -77,9 +92,9 @@ export class DownloadManager {
 
   getSnapshot = (): DownloadSnapshot | null => this.snapshot;
 
-  // Nom du fichier en cours de téléchargement (ou de partage).
+  // Nom du fichier en cours de téléchargement, de partage ou de copie.
   get busyWith(): string | null {
-    return this.job?.target.name ?? null;
+    return this.job?.name ?? null;
   }
 
   // --- Actions ---
@@ -88,35 +103,10 @@ export class DownloadManager {
   // une annulation n'est pas un échec.
   async start(client: AgooApi, target: DownloadTarget): Promise<DownloadOutcome> {
     if (this.job) return 'busy';
-    const job: Job = { target, abort: new AbortController() };
+    const job = this.begin();
     const { signal } = job.abort;
-    this.job = job;
-    this.show(this.progressOf(target, 0, -1));
-    this.notify(null);
-
-    let lastStep = 0;
-    const downloading = client.downloadFile(target.path, target.name, {
-      signal,
-      onProgress: (received, total) => {
-        if (this.job !== job) return; // annulé
-        const next = this.progressOf(target, received, total);
-        const fraction = downloadFraction(next);
-        // Pas plus d'une mise à jour par point de pourcentage, ou par Mo.
-        const step = fraction === null ? Math.floor(received / MB) : Math.floor(fraction * 100);
-        if (step === lastStep) return;
-        lastStep = step;
-        this.show(next);
-        this.notify(fraction);
-      },
-    });
-    // Annulé, mais arrivé quand même : le fichier ne sert plus.
-    downloading.then(
-      (file) => signal.aborted && this.deps.discard(file.uri),
-      () => {}
-    );
-
     try {
-      const file = await untilAborted(downloading, signal);
+      const file = await this.receive(job, client, target, target.name);
       this.hide();
       await this.untilVisible(signal);
       if (signal.aborted) {
@@ -132,12 +122,48 @@ export class DownloadManager {
     }
   }
 
+  // Télécharge des fichiers, l'un après l'autre, et les enregistre dans un
+  // dossier du téléphone. Annulé, ce qui est déjà enregistré le reste.
+  async saveAll<T extends DownloadTarget>(
+    client: AgooApi,
+    targets: T[],
+    folder: Pick<SaveFolder, 'freeName' | 'add'>,
+    onSaved?: (target: T) => void
+  ): Promise<BatchResult<T> | 'busy'> {
+    if (this.job) return 'busy';
+    const job = this.begin();
+    const count = targets.length;
+    let rank = 0;
+    const save = async (target: T) => {
+      const step = { rank, count };
+      const file = await this.receive(job, client, target, folder.freeName(target.name), step);
+      job.copying = true;
+      try {
+        await folder.add(file.uri, target.name);
+      } finally {
+        job.copying = false;
+        this.deps.discard(file.uri);
+      }
+    };
+    try {
+      return await runBatch(targets, save, {
+        signal: job.abort.signal,
+        onStart: (started) => (rank = started),
+        onDone: onSaved,
+      });
+    } finally {
+      if (this.job === job) this.end();
+    }
+  }
+
   // Annule le téléchargement en cours : il n'existe plus dès maintenant, même
-  // si le transfert met du temps à s'arrêter.
+  // si le transfert met du temps à s'arrêter. Une copie, elle, va à son terme,
+  // et rien d'autre ne commence d'ici là : le cache serait vidé sous elle.
   cancel(): void {
     const { job } = this;
     if (!job) return;
-    this.end();
+    if (job.copying) this.hide();
+    else this.end();
     job.abort.abort();
   }
 
@@ -152,6 +178,53 @@ export class DownloadManager {
 
   // --- Interne ---
 
+  private begin(): Job {
+    const job: Job = { name: '', abort: new AbortController(), copying: false };
+    this.job = job;
+    return job;
+  }
+
+  // Télécharge un fichier dans le cache, sous le nom `saveAs`. Rejette dès
+  // l'annulation.
+  private receive(
+    job: Job,
+    client: AgooApi,
+    target: DownloadTarget,
+    saveAs: string,
+    step?: Step
+  ): Promise<LocalFile> {
+    const { signal } = job.abort;
+    const progressOf = (received: number, total: number) => ({
+      ...progressWith(target, received, total),
+      ...(step && { step }),
+    });
+    job.name = target.name;
+    this.show(progressOf(0, -1));
+    this.notify(null);
+
+    let lastProgress = 0;
+    const downloading = client.downloadFile(target.path, saveAs, {
+      signal,
+      onProgress: (received, total) => {
+        if (this.job !== job) return; // annulé
+        const next = progressOf(received, total);
+        const fraction = downloadFraction(next);
+        // Pas plus d'une mise à jour par point de pourcentage, ou par Mo.
+        const progress = fraction === null ? Math.floor(received / MB) : Math.floor(fraction * 100);
+        if (progress === lastProgress) return;
+        lastProgress = progress;
+        this.show(next);
+        this.notify(fraction);
+      },
+    });
+    // Annulé, mais arrivé quand même : le fichier ne sert plus.
+    downloading.then(
+      (file) => signal.aborted && this.deps.discard(file.uri),
+      () => {}
+    );
+    return untilAborted(downloading, signal);
+  }
+
   private end(): void {
     this.job = null;
     this.hide();
@@ -165,14 +238,6 @@ export class DownloadManager {
     });
   }
 
-  // total : la taille annoncée par le serveur (-1 s'il ne la donne pas),
-  // sinon celle de la liste.
-  private progressOf(target: DownloadTarget, received: number, total: number): DownloadSnapshot {
-    const { path, name, size } = target;
-    const known = total > 0 ? total : size;
-    return { path, name, received, total: known > 0 ? known : null };
-  }
-
   private show(snapshot: DownloadSnapshot | null): void {
     this.snapshot = snapshot;
     this.listeners.forEach((listener) => listener());
@@ -184,9 +249,13 @@ export class DownloadManager {
   }
 
   private notify(progress: number | null): void {
+    const step = this.snapshot?.step;
     this.deps.notifier?.update({
-      title: `Téléchargement de ${this.busyWith}`,
-      text: progress === null ? '' : `${Math.floor(progress * 100)} %`,
+      title: `${step ? 'Enregistrement' : 'Téléchargement'} de ${this.busyWith}`,
+      text: [
+        ...(step ? [`${step.rank} sur ${step.count}`] : []),
+        ...(progress === null ? [] : [`${Math.floor(progress * 100)} %`]),
+      ].join(' · '),
       progress,
     });
   }

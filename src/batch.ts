@@ -11,7 +11,8 @@ export type BatchResult<T> = {
 };
 
 type Options<T> = {
-  // Annulation : le fichier en cours se termine, les suivants ne partent pas.
+  // Annulation : le fichier en cours se termine, ou s'arrête s'il le peut ; les
+  // suivants ne partent pas.
   signal?: AbortSignal;
   // Rang (à partir de 1) du fichier qui commence.
   onStart?: (rank: number) => void;
@@ -24,6 +25,11 @@ const UNAVAILABLE_STATUSES = new Set([502, 503, 504]);
 // indisponible, session perdue.
 function stopsEverything(e: any): boolean {
   return e?.network === true || e?.sessionExpired === true || UNAVAILABLE_STATUSES.has(e?.status);
+}
+
+// Arrêté à la demande : ce n'est pas une erreur.
+function isCancelled(e: any): boolean {
+  return e?.cancelled === true;
 }
 
 // Une erreur sur un fichier n'arrête pas les autres, sauf celles qui les
@@ -47,6 +53,7 @@ export async function runBatch<T>(
       onDone?.(item);
     } catch (e) {
       failed.push(item);
+      if (isCancelled(e)) break;
       if (stopsEverything(e)) {
         error = e;
         break;

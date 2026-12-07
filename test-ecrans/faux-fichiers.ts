@@ -22,9 +22,57 @@ async function unexpectedTransfer(): Promise<never> {
   throw new Error('transfert non prévu par le test');
 }
 
+// Dossier du téléphone choisi dans le sélecteur du système. Comme sur Android,
+// son adresse ne permet pas de construire celle d'un fichier : on n'y copie
+// qu'en désignant le dossier lui-même.
+const PHONE = 'content://documents/tree/primary%3ADownload';
+const CHILD = `${PHONE}/document/primary%3ADownload%2F`;
+const isContent = (uri: string) => uri.startsWith('content:');
+
+type Phone = {
+  pick: () => Promise<Directory>;
+  // Attente ou échec d'une copie, avant qu'elle n'aboutisse.
+  beforeCopy: (name: string) => Promise<void>;
+  // Certains dossiers d'Android ne disent pas comment s'appellent leurs fichiers.
+  namesHidden: boolean;
+};
+
+export const phone: Phone = initialPhone();
+
+function initialPhone(): Phone {
+  return {
+    pick: async () => new Directory(PHONE),
+    beforeCopy: async () => {},
+    namesHidden: false,
+  };
+}
+
+export function putOnPhone(name: string, content: string): void {
+  putFile(CHILD + encodeURIComponent(name), content);
+}
+
+// Fichiers du dossier : nom -> contenu.
+export function phoneFiles(): Record<string, string> {
+  return Object.fromEntries(
+    diskFiles()
+      .filter((uri) => uri.startsWith(CHILD))
+      .map((uri) => [decodeURIComponent(uri.slice(CHILD.length)), disk.get(uri)!.content])
+  );
+}
+
+function codedError(code: string, message: string): Error {
+  return Object.assign(new Error(message), { code });
+}
+
+// Ce que rejette le sélecteur quand la personne y renonce.
+export function pickerCancelled(): Error {
+  return codedError('ERR_PICKER_CANCELLED', 'The file picker was cancelled by the user');
+}
+
 export function resetFakeFiles(): void {
   disk.clear();
   directories.clear();
+  Object.assign(phone, initialPhone());
   network.upload = unexpectedTransfer;
   network.download = unexpectedTransfer;
 }
@@ -37,6 +85,10 @@ export function putFile(uri: string, content = '', size = content.length): strin
 
 export function fileContent(uri: string): string | undefined {
   return disk.get(uri)?.content;
+}
+
+export function inCache(): string[] {
+  return diskFiles().filter((uri) => uri.startsWith('file:///cache/'));
 }
 
 export function diskFiles(): string[] {
@@ -56,7 +108,13 @@ class Entry {
   }
 
   get name(): string {
-    return this.uri.split('/').pop() ?? '';
+    const path = isContent(this.uri) ? decodeURIComponent(this.uri) : this.uri;
+    return path.split('/').pop() ?? '';
+  }
+
+  // Écrire à une adresse construite, dans un dossier choisi : refusé.
+  protected checkPath(): void {
+    if (isContent(this.uri)) throw new Error(`chemin construit : ${this.uri}`);
   }
 
   get parentDirectory(): Directory {
@@ -80,11 +138,13 @@ export class File extends Entry {
   }
 
   create(options: { overwrite?: boolean; intermediates?: boolean } = {}): void {
+    this.checkPath();
     if (this.exists && !options.overwrite) throw new Error('le fichier existe déjà');
     putFile(this.uri);
   }
 
   write(content: string): void {
+    this.checkPath();
     putFile(this.uri, content);
   }
 
@@ -98,7 +158,20 @@ export class File extends Entry {
     if (!disk.delete(this.uri)) throw new Error('fichier introuvable');
   }
 
+  async copy(destination: File | Directory): Promise<void> {
+    if (!(destination instanceof Directory) || destination.uri !== PHONE) {
+      throw new Error('copie non prévue : le faux ne connaît que le dossier choisi');
+    }
+    const uri = CHILD + encodeURIComponent(this.name);
+    await phone.beforeCopy(this.name);
+    if (disk.has(uri)) {
+      throw codedError('ERR_DESTINATION_ALREADY_EXISTS', 'Destination already exists');
+    }
+    putFile(uri, this.textSync(), this.size);
+  }
+
   copySync(destination: File, options: { overwrite?: boolean } = {}): void {
+    destination.checkPath();
     if (destination.exists && !options.overwrite) throw new Error('la destination existe déjà');
     putFile(destination.uri, this.textSync(), this.size);
   }
@@ -115,6 +188,10 @@ export class File extends Entry {
 }
 
 export class Directory extends Entry {
+  static pickDirectoryAsync(): Promise<Directory> {
+    return phone.pick();
+  }
+
   private get inside(): string[] {
     return diskFiles().filter((uri) => uri.startsWith(`${this.uri}/`));
   }
@@ -133,7 +210,10 @@ export class Directory extends Entry {
   }
 
   list(): File[] {
-    return this.inside.map((uri) => new File(uri));
+    const uris = this.inside.map((uri, i) =>
+      isContent(uri) && phone.namesHidden ? `${PHONE}/document/msf%3A${i}` : uri
+    );
+    return uris.map((uri) => new File(uri));
   }
 }
 

@@ -1059,19 +1059,19 @@ function truncateUtf8(s: string, maxBytes: number): string {
 // point initial, sans caractère qui changerait le sens d'une URI file://
 // (%, ?, #) ni caractère de contrôle. Le fichier écrit reste donc dans le
 // dossier de destination prévu, quel que soit le nom reçu.
-export function safeLocalFileName(name: string): string {
-  let cleaned = String(name ?? '')
-    .replace(/[\u0000-\u001f\u007f]/g, '')
-    .replace(/[/\\%?#:*"<>|]/g, '_')
-    .trim()
-    .replace(/^\.+/, '')
-    .trim();
-  if (utf8Length(cleaned) > MAX_FILE_NAME_BYTES) {
-    const ext = /\.[^.]{1,10}$/.exec(cleaned)?.[0] ?? '';
-    const base = cleaned.slice(0, cleaned.length - ext.length);
-    cleaned = truncateUtf8(base, MAX_FILE_NAME_BYTES - utf8Length(ext)) + ext;
-  }
-  return cleaned || 'fichier';
+// suffix : ajouté avant l'extension (« rapport (1).pdf »).
+export function safeLocalFileName(name: string, suffix = ''): string {
+  const cleaned =
+    String(name ?? '')
+      .replace(/[\u0000-\u001f\u007f]/g, '')
+      .replace(/[/\\%?#:*"<>|]/g, '_')
+      .trim()
+      .replace(/^\.+/, '')
+      .trim() || 'fichier';
+  const ext = /\.[^.]{1,10}$/.exec(cleaned)?.[0] ?? '';
+  const end = suffix + ext;
+  const base = cleaned.slice(0, cleaned.length - ext.length);
+  return truncateUtf8(base, MAX_FILE_NAME_BYTES - utf8Length(end)) + end;
 }
 
 export function joinPath(base: string, name: string): string {

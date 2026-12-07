@@ -317,3 +317,198 @@ describe('app verrouillée', () => {
     assert.deepEqual(discarded, [FILE.uri]);
   });
 });
+
+describe('enregistrer plusieurs fichiers', () => {
+  const FILES = [VIDEO, PHOTO, { path: '/notes.txt', name: 'notes.txt', size: 0 }];
+
+  // Faux dossier du téléphone. `hold` : les copies attendent qu'on les termine.
+  function fakeFolder({ hold = false, refuse = [] as string[] } = {}) {
+    const saved: string[] = [];
+    const finishCopy: (() => Promise<void>)[] = [];
+    return {
+      saved,
+      finishCopy,
+      freeName: (name: string) => `libre-${name}`,
+      add: async (_uri: string, name: string) => {
+        if (hold) {
+          await new Promise<void>((resolve) =>
+            finishCopy.push(async () => {
+              resolve();
+              await tick();
+            })
+          );
+        }
+        if (refuse.includes(name)) throw new AgooError('copie impossible');
+        saved.push(name);
+      },
+    };
+  }
+
+  function save(options: Parameters<typeof fakeFolder>[0] = {}, clientOptions = {}) {
+    const env = setup();
+    const folder = fakeFolder(options);
+    const { client, calls } = fakeClient(clientOptions);
+    const onSaved: string[] = [];
+    const result = env.manager.saveAll(client, FILES, folder, (f) => onSaved.push(f.name));
+    return { ...env, folder, client, calls, onSaved, result };
+  }
+  const uri = (n: number) => ({ uri: `file:///cache/agoo-downloads/${n}/x` });
+  // Réponse immédiate. Un téléchargement parti à tort, qui ne finirait jamais,
+  // fait échouer le test au lieu de le bloquer.
+  const now = <T>(promise: Promise<T>) => Promise.race([promise, tick().then(() => 'parti')]);
+
+  it('l’un après l’autre, chacun effacé du cache une fois copié, rien de partagé', async () => {
+    const { calls, folder, result, shared, discarded, manager, onSaved } = save();
+    assert.equal(calls.length, 1);
+    assert.deepEqual(manager.getSnapshot()?.step, { rank: 1, count: 3 });
+    await calls[0].finish(uri(1));
+    assert.deepEqual(folder.saved, ['video.mp4']);
+    assert.deepEqual(discarded, [uri(1).uri]);
+    assert.equal(calls.length, 2);
+    assert.equal(manager.getSnapshot()?.name, 'photo.jpg');
+    assert.deepEqual(manager.getSnapshot()?.step, { rank: 2, count: 3 });
+    await calls[1].finish(uri(2));
+    await calls[2].finish(uri(3));
+    assert.deepEqual(await result, { done: FILES, remaining: [], error: undefined });
+    assert.deepEqual(onSaved, ['video.mp4', 'photo.jpg', 'notes.txt']);
+    assert.equal(discarded.length, 3);
+    assert.deepEqual(shared, []);
+    assert.equal(manager.getSnapshot(), null);
+    assert.equal(manager.busyWith, null);
+  });
+
+  it('téléchargé sous le nom libre du dossier', async () => {
+    const { manager } = setup();
+    const names: string[] = [];
+    const client = {
+      downloadFile: async (_path: string, name: string) => {
+        names.push(name);
+        return FILE;
+      },
+    } as unknown as AgooApi;
+    await manager.saveAll(client, [PHOTO], fakeFolder());
+    assert.deepEqual(names, ['libre-photo.jpg']);
+  });
+
+  it('aucun fichier : rien', async () => {
+    const { manager } = setup();
+    const { client, calls } = fakeClient();
+    const result = await manager.saveAll(client, [], fakeFolder());
+    assert.deepEqual(result, { done: [], remaining: [], error: undefined });
+    assert.equal(calls.length, 0);
+    assert.equal(manager.busyWith, null);
+  });
+
+  it('la notification suit, et ne disparaît qu’à la fin', async () => {
+    // Android refuse de la faire réapparaître quand l'app est en arrière-plan.
+    const { calls, result, notifications } = save();
+    calls[0].opts.onProgress?.(500, 1_000);
+    for (const i of [0, 1]) await calls[i].finish();
+    assert.deepEqual(notifications, [
+      'Enregistrement de video.mp4|1 sur 3|null',
+      'Enregistrement de video.mp4|1 sur 3 · 50 %|0.5',
+      'Enregistrement de photo.jpg|2 sur 3|null',
+      'Enregistrement de notes.txt|3 sur 3|null',
+    ]);
+    await calls[2].finish();
+    await result;
+    assert.equal(notifications.at(-1), 'stop');
+  });
+
+  it('un seul téléchargement à la fois, dans les deux sens', async () => {
+    const { manager, client, calls } = save();
+    assert.equal(await now(manager.start(client, PHOTO)), 'busy');
+    assert.equal(await now(manager.saveAll(client, [PHOTO], fakeFolder())), 'busy');
+    assert.equal(calls.length, 1);
+
+    const other = setup().manager;
+    void other.start(client, VIDEO);
+    assert.equal(await now(other.saveAll(client, [PHOTO], fakeFolder())), 'busy');
+    assert.equal(other.busyWith, 'video.mp4');
+  });
+
+  it('copie refusée : les autres continuent, rien ne reste dans le cache', async () => {
+    const { calls, result, folder, discarded, onSaved } = save({ refuse: ['photo.jpg'] });
+    for (const i of [0, 1, 2]) await calls[i].finish(uri(i));
+    const { done, remaining, error } = (await result) as Exclude<Awaited<typeof result>, 'busy'>;
+    assert.deepEqual(done, [FILES[0], FILES[2]]);
+    assert.deepEqual(remaining, [FILES[1]]);
+    assert.equal((error as Error).message, 'copie impossible');
+    assert.deepEqual(folder.saved, ['video.mp4', 'notes.txt']);
+    assert.deepEqual(onSaved, ['video.mp4', 'notes.txt']);
+    assert.equal(discarded.length, 3);
+  });
+
+  it('téléchargement raté : les autres continuent ; réseau coupé : tout s’arrête', async () => {
+    const { calls, result, folder } = save();
+    await calls[0].fail(new AgooError('introuvable', { status: 404 }));
+    const cut = new AgooError('coupé', { network: true });
+    await calls[1].fail(cut);
+    assert.deepEqual(await result, { done: [], remaining: FILES, error: cut });
+    assert.deepEqual(folder.saved, []);
+    assert.equal(calls.length, 2);
+  });
+
+  for (const stubborn of [false, true]) {
+    it(`annulé au milieu${stubborn ? ' (transfert qui tarde à s’arrêter)' : ''} : ce qui est enregistré le reste`, async () => {
+      const { calls, result, folder, manager, discarded, notifications } = save({}, { stubborn });
+      await calls[0].finish(uri(1));
+      manager.cancel();
+      assert.equal(manager.getSnapshot(), null);
+      assert.equal(manager.busyWith, null);
+      assert.deepEqual(await result, {
+        done: [FILES[0]],
+        remaining: FILES.slice(1),
+        error: undefined,
+      });
+      assert.deepEqual(folder.saved, ['video.mp4']);
+      assert.equal(calls.length, 2);
+      assert.equal(notifications.at(-1), 'stop');
+      // Arrivé quand même : jeté.
+      await calls[1].finish(uri(2));
+      assert.deepEqual(discarded, stubborn ? [uri(1).uri, uri(2).uri] : [uri(1).uri]);
+      assert.deepEqual(folder.saved, ['video.mp4']);
+    });
+  }
+
+  it('annulé pendant une copie : elle se termine, et rien d’autre ne commence avant', async () => {
+    const { calls, client, result, folder, manager, discarded } = save({ hold: true });
+    await calls[0].finish(uri(1));
+    manager.cancel();
+    assert.equal(manager.getSnapshot(), null);
+    assert.equal(await now(manager.start(client, PHOTO)), 'busy');
+    manager.cancel(); // une seconde fois : sans effet
+    assert.deepEqual(discarded, []);
+    await folder.finishCopy[0]();
+    assert.deepEqual(await result, {
+      done: [FILES[0]],
+      remaining: FILES.slice(1),
+      error: undefined,
+    });
+    assert.deepEqual(discarded, [uri(1).uri]);
+    assert.equal(calls.length, 1);
+    void manager.start(client, PHOTO);
+    assert.equal(calls.length, 2);
+  });
+
+  it('annulé pendant une copie qui échoue : l’échec est rapporté', async () => {
+    const { calls, result, folder, manager } = save({ hold: true, refuse: ['video.mp4'] });
+    await calls[0].finish(uri(1));
+    manager.cancel();
+    await folder.finishCopy[0]();
+    const { done, error } = (await result) as Exclude<Awaited<typeof result>, 'busy'>;
+    assert.deepEqual(done, []);
+    assert.equal((error as Error).message, 'copie impossible');
+    assert.equal(calls.length, 1);
+  });
+
+  it('app verrouillée : continue, et n’ouvre rien', async () => {
+    const { calls, result, folder, manager, shared } = save();
+    manager.setHidden(true);
+    for (const i of [0, 1, 2]) await calls[i].finish(uri(i));
+    await result;
+    assert.equal(folder.saved.length, 3);
+    manager.setHidden(false);
+    assert.deepEqual(shared, []);
+  });
+});

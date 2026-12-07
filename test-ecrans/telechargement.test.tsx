@@ -1,16 +1,17 @@
 // Téléchargement : avancement, annulation, et partage qui attend le
 // déverrouillage.
-import { act, screen } from '@testing-library/react-native';
+import { screen } from '@testing-library/react-native';
 import * as Sharing from 'expo-sharing';
 import { LOCK_AFTER_BACKGROUND_MS, LOCK_AFTER_IDLE_MS } from '../src/lockPolicy';
 import * as notification from '../src/transferNotification';
-import { diskFiles, File, network, putFile } from './faux-fichiers';
+import { diskFiles, inCache } from './faux-fichiers';
 import { loginCount, server } from './faux-serveur';
 import {
   advance,
   answer,
   DEMO_REPLY_MS,
   DEMO_UPLOAD_MS,
+  holdDownload,
   open,
   press,
   question,
@@ -21,38 +22,10 @@ import {
 
 const CANCEL = 'Annuler le téléchargement';
 const shared = () => jest.mocked(Sharing.shareAsync).mock.calls.map(([uri]) => uri);
-const inCache = () => diskFiles().filter((uri) => uri.startsWith('file:///cache/'));
 
 beforeEach(() => {
   jest.mocked(Sharing.shareAsync).mockClear();
 });
-
-// Transfert natif conduit par le test. Annulé, il laisse un fichier partiel et
-// ne répond jamais, comme il arrive sur Android.
-function holdDownload() {
-  const transfers: {
-    url: string;
-    progress: (received: number, total: number) => Promise<void>;
-    finish: () => Promise<void>;
-    fail: (message: string) => Promise<void>;
-  }[] = [];
-  network.download = (url, destination, options) =>
-    new Promise((resolve, reject) => {
-      putFile(destination.uri, 'partiel');
-      transfers.push({
-        url,
-        progress: (bytesWritten, totalBytes) =>
-          act(async () => options.onProgress?.({ bytesWritten, totalBytes })),
-        finish: () =>
-          act(async () => {
-            putFile(destination.uri, 'complet');
-            resolve(new File(destination.uri));
-          }),
-        fail: (message) => act(async () => reject(new Error(message))),
-      });
-    });
-  return transfers;
-}
 
 async function download(name: string) {
   await open(name);

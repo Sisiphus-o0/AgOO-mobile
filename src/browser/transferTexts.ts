@@ -1,6 +1,7 @@
 // Transferts, en une ligne.
 import { formatBytes } from '../agoo';
 import { downloadFraction, type DownloadSnapshot } from '../download';
+import type { Question } from '../sheets';
 import type { UploadEntry, UploadProgress } from '../uploads';
 import { folderTitle } from '../ui/FolderHeader';
 
@@ -43,10 +44,25 @@ export function countUploads(uploads: UploadEntry[]): string[] {
   ];
 }
 
-// Avancement d'un téléchargement.
+export function downloadTitle({ name, step }: DownloadSnapshot): string {
+  return `${step ? 'Enregistrement' : 'Téléchargement'} de « ${name} »`;
+}
+
+// Avancement d'un téléchargement : « 2 sur 5 · 50 % · 512 o sur 1,0 Ko ».
 export function describeDownload(download: DownloadSnapshot): string | undefined {
-  const { received, total } = download;
-  if (received === 0) return undefined;
-  if (total === null || downloadFraction(download) === null) return formatBytes(received);
-  return describeProgress(received, total);
+  const { received, total, step } = download;
+  const parts = step ? [`${step.rank} sur ${step.count}`] : [];
+  if (received > 0) {
+    const unknown = total === null || downloadFraction(download) === null;
+    parts.push(unknown ? formatBytes(received) : describeProgress(received, total));
+  }
+  return parts.join(' · ') || undefined;
+}
+
+// Un téléchargement est déjà en cours.
+export function busyDownload(name: string | null): Question {
+  return {
+    title: 'Téléchargement en cours',
+    message: `Attends la fin du téléchargement de « ${name} » avant d'en lancer un autre.`,
+  };
 }

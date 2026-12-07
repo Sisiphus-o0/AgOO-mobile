@@ -8,7 +8,7 @@ import React from 'react';
 import { AppState, DeviceEventEmitter, type AppStateStatus } from 'react-native';
 import App from '../App';
 import { uploadQueue } from '../src/uploads';
-import { putFile } from './faux-fichiers';
+import { File, network, putFile } from './faux-fichiers';
 import { CONFIG } from './faux-serveur';
 import { saveCredentials } from './faux-trousseau';
 
@@ -95,6 +95,35 @@ export async function pickFiles(...files: { name: string; size?: number }[]): Pr
   }));
   jest.mocked(DocumentPicker.getDocumentAsync).mockResolvedValueOnce({ canceled: false, assets });
   await press('Envoyer des fichiers dans ce dossier');
+}
+
+// --- Téléchargements ---
+
+// Transfert natif conduit par le test. Annulé, il laisse un fichier partiel et
+// ne répond jamais, comme il arrive sur Android.
+export function holdDownload() {
+  const transfers: {
+    url: string;
+    progress: (received: number, total: number) => Promise<void>;
+    finish: () => Promise<void>;
+    fail: (message: string) => Promise<void>;
+  }[] = [];
+  network.download = (url, destination, options) =>
+    new Promise((resolve, reject) => {
+      putFile(destination.uri, 'partiel');
+      transfers.push({
+        url,
+        progress: (bytesWritten, totalBytes) =>
+          act(async () => options.onProgress?.({ bytesWritten, totalBytes })),
+        finish: () =>
+          act(async () => {
+            putFile(destination.uri, 'complet');
+            resolve(new File(destination.uri));
+          }),
+        fail: (message) => act(async () => reject(new Error(message))),
+      });
+    });
+  return transfers;
 }
 
 // --- Temps et cycle de vie ---

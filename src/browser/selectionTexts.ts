@@ -5,10 +5,8 @@ import type { Question } from '../sheets';
 import { plural } from '../texts';
 import { describeRoom, type CacheRoom } from './useCacheRoom';
 
-// Ce qu'on dit d'une action : pendant, puis à la fin.
+// Ce qu'on dit d'une action à la fin.
 export type BatchTexts = {
-  // « Rappel de fichiers », suivi de « : 3 sur 10 ».
-  doing: string;
   // « 3 rappels demandés »
   count: (n: number) => string;
   // Ajouté quand tout a réussi.
@@ -17,17 +15,28 @@ export type BatchTexts = {
   incomplete: string;
 };
 
-export const RECALL_TEXTS: BatchTexts = {
+// Et pendant. Un enregistrement, lui, se suit comme un téléchargement.
+export type ChangeTexts = BatchTexts & {
+  // « Rappel de fichiers », suivi de « : 3 sur 10 ».
+  doing: string;
+};
+
+export const RECALL_TEXTS: ChangeTexts = {
   doing: 'Rappel de fichiers',
   count: (n) => plural(n, 'rappel demandé', 'rappels demandés'),
   next: 'À récupérer avec la prochaine synchronisation.',
   incomplete: "Tous les rappels n'ont pas été demandés",
 };
 
-export const DELETE_TEXTS: BatchTexts = {
+export const DELETE_TEXTS: ChangeTexts = {
   doing: 'Suppression de fichiers',
   count: (n) => plural(n, 'fichier supprimé', 'fichiers supprimés'),
   incomplete: "Tous les fichiers n'ont pas été supprimés",
+};
+
+export const SAVE_TEXTS: BatchTexts = {
+  count: (n) => plural(n, 'fichier enregistré', 'fichiers enregistrés'),
+  incomplete: "Tous les fichiers n'ont pas été enregistrés",
 };
 
 export function selectionTitle(n: number): string {
