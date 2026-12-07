@@ -26,6 +26,7 @@ import { discardPickedFile } from '../files';
 import { setTransferNotification, requestTransferNotificationPermission } from '../transferNotification';
 import { shouldDeleteRemoteAfterCancel, type TransferQueue } from '../transferQueue';
 import { useUploads, type UploadEntry, type UploadProgress } from '../uploads';
+import { meter, type UsageState } from '../usage';
 import {
   fonts,
   makeStyles,
@@ -40,7 +41,8 @@ import {
 import ActionSheet, { type SheetAction } from '../ui/ActionSheet';
 import FileRow, { describeFile, fileState, FileTile } from '../ui/FileRow';
 import FolderHeader, { folderTitle, HeaderIconButton, parentPath } from '../ui/FolderHeader';
-import { EmptyState, ErrorNotice, Tag, TransferBar, UploadBar } from '../ui/States';
+import { EmptyState, ErrorNotice, Tag, TransferBar, UploadBar, WarningNotice } from '../ui/States';
+import StorageSummary from '../ui/StorageSummary';
 import FolderPickerModal from './FolderPickerModal';
 
 type Props = {
@@ -135,6 +137,9 @@ export default function BrowserScreen({
   const [sheetOpen, setSheetOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  // Espace sur le serveur (cache, archive), affiché dans le menu.
+  const [usage, setUsage] = useState<UsageState>({ status: 'loading' });
+  const usageSeq = useRef(0);
   const themePreference = useThemePreference();
 
   // Envois : liste (feuille) et envoi choisi dans la liste.
@@ -203,6 +208,31 @@ export default function BrowserScreen({
     loadRef.current = load;
   }, [load]);
 
+  // Espace sur le serveur : relu à l'arrivée, à chaque ouverture du menu
+  // et après ce qui le change (envoi, suppression, synchronisation). Les
+  // valeurs déjà affichées restent pendant la relecture ; seule la
+  // dernière réponse compte.
+  const refreshUsage = useCallback(async () => {
+    const seq = ++usageSeq.current;
+    try {
+      const value = await client.getUsage();
+      if (seq === usageSeq.current) setUsage({ status: 'ready', usage: value });
+    } catch (e) {
+      if (seq !== usageSeq.current || isSessionExpiredError(e)) return;
+      setUsage({ status: 'error', message: userMessage(e) });
+    }
+  }, [client]);
+  const refreshUsageRef = useRef(refreshUsage);
+  useEffect(() => {
+    refreshUsageRef.current = refreshUsage;
+    refreshUsage();
+  }, [refreshUsage]);
+
+  function openMenu() {
+    setMenuOpen(true);
+    refreshUsage();
+  }
+
   // Envoi terminé : confirmation, et le fichier apparaît s'il a été
   // envoyé dans le dossier affiché.
   useEffect(
@@ -211,6 +241,7 @@ export default function BrowserScreen({
         if (entry.account !== uploadAccount) return;
         setDone(`« ${entry.name} » a été envoyé.`);
         if (entry.folder === pathRef.current) loadRef.current();
+        refreshUsageRef.current();
       }),
     [queue, uploadAccount]
   );
@@ -349,6 +380,7 @@ export default function BrowserScreen({
     try {
       await client.deleteFile(item.path);
       setDone(`« ${item.name} » a été supprimé.`);
+      refreshUsage();
       await load();
     } catch (e: any) {
       showError(e);
@@ -391,6 +423,7 @@ export default function BrowserScreen({
     try {
       await client.synchronize();
       finish('Synchronisation lancée. Le serveur te préviendra une fois terminée.');
+      refreshUsage();
       await load();
     } catch (e: any) {
       setActivity(null);
@@ -563,6 +596,11 @@ export default function BrowserScreen({
     }
   }
 
+  // Cache du serveur plein : prévenu dans l'explorateur, car les envois
+  // risquent d'être refusés. Le détail est dans le menu.
+  const cacheMeter = usage.status === 'ready' ? meter(usage.usage.used, usage.usage.total) : null;
+  const cacheFull = cacheMeter?.level === 'full';
+
   const menuActions: SheetAction[] = [
     {
       label: 'Synchroniser maintenant',
@@ -589,10 +627,18 @@ export default function BrowserScreen({
       <FolderHeader
         path={path}
         onBack={() => navigate(parentPath(path))}
-        right={<HeaderIconButton icon="ellipsis-horizontal-circle-outline" label="Menu" onPress={() => setMenuOpen(true)} />}
+        right={<HeaderIconButton icon="ellipsis-horizontal-circle-outline" label="Menu" onPress={openMenu} />}
       >
         {isDemo && <Tag text="Démo : fichiers fictifs, aucun serveur contacté" />}
       </FolderHeader>
+
+      {cacheFull && cacheMeter && (
+        <WarningNotice
+          message={`Cache du serveur plein à ${cacheMeter.percent} % : les prochains envois risquent d'être refusés.`}
+          onPress={openMenu}
+          accessibilityHint="Ouvre le menu, avec le détail de l'espace."
+        />
+      )}
 
       {error && <ErrorNotice message={error} onRetry={load} />}
 
@@ -660,7 +706,9 @@ export default function BrowserScreen({
         leading={account ? <AccountBadge /> : undefined}
         actions={menuActions}
         onClose={() => setMenuOpen(false)}
-      />
+      >
+        <StorageSummary state={usage} />
+      </ActionSheet>
 
       <ActionSheet
         visible={appearanceOpen}

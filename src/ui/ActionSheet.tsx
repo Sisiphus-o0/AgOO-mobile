@@ -22,6 +22,8 @@ type Props = {
   title?: string;
   subtitle?: string;
   leading?: ReactNode;
+  // Contenu affiché entre l'en-tête et les actions (espace de stockage...).
+  children?: ReactNode;
   actions: SheetAction[];
   // Bouton qui ferme la feuille (« Annuler » par défaut).
   cancelLabel?: string;
@@ -39,7 +41,16 @@ type Props = {
 // choisie n'est lancée qu'une fois la feuille fermée, car sur iOS une
 // alerte, un sélecteur ou une feuille de partage présentés pendant la
 // fermeture d'une Modal ne s'affichent pas.
-export default function ActionSheet({ visible, title, subtitle, leading, actions, cancelLabel, onClose }: Props) {
+export default function ActionSheet({
+  visible,
+  title,
+  subtitle,
+  leading,
+  children,
+  actions,
+  cancelLabel,
+  onClose,
+}: Props) {
   const pending = useRef<(() => void) | null>(null);
 
   const runPending = () => {
@@ -77,7 +88,9 @@ export default function ActionSheet({ visible, title, subtitle, leading, actions
           cancelLabel={cancelLabel}
           onClose={onClose}
           onChoose={choose}
-        />
+        >
+          {children}
+        </Sheet>
       </SafeAreaProvider>
     </Modal>
   );
@@ -87,6 +100,7 @@ function Sheet({
   title,
   subtitle,
   leading,
+  children,
   actions,
   cancelLabel = 'Annuler',
   onClose,
@@ -118,6 +132,7 @@ function Sheet({
             </View>
           </View>
         )}
+        {children && <View style={styles.extra}>{children}</View>}
         <ScrollView style={styles.scroll} contentContainerStyle={styles.actions} bounces={false}>
           {actions.map((action) => {
             const tint = action.destructive ? colors.danger : colors.ink;
@@ -180,6 +195,11 @@ const useStyles = makeStyles(({ colors }) => ({
     marginBottom: space.xs,
   },
   headerText: { flex: 1, gap: 2 },
+  extra: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.line,
+    marginBottom: space.xs,
+  },
   // Longue liste (envois) : elle défile, le bouton Annuler reste visible.
   scroll: { flexGrow: 0, flexShrink: 1 },
   actions: { paddingVertical: space.xs },

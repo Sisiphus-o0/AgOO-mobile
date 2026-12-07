@@ -31,6 +31,7 @@ Parcourir ses fichiers, envoyer, télécharger, rappeler depuis l'archive — de
 - **Téléchargement** puis partage via la feuille de partage native.
 - **Rappel depuis l'archive** des fichiers hors ligne (SSD débranché).
 - **Synchronisation** à la demande (archivage des envois / récupération des rappels).
+- **Espace sur le serveur** — menu ⋯ : remplissage du **cache** (où arrivent les envois avant l'archivage) et du **disque d'archive** (SSD), en jauges avec les chiffres. Un bandeau prévient dans l'explorateur quand le cache est plein (voir [Espace de stockage](#espace-de-stockage)).
 - **Suppression** (après confirmation) et **déplacement** de fichiers *(déplacement expérimental, voir [Limites connues](#limites-connues))*.
 - **Réveil automatique** de l'instance serveur lorsqu'elle est en veille (HTTP 502).
 - **Mode démo** — données factices en mémoire, aucun serveur contacté.
@@ -83,7 +84,7 @@ Dans Expo Go, tout fonctionne sauf la notification de transfert Android, qui dem
 Une seule couleur d'action (bleu pétrole), du texte sombre sur fond clair, une seule police ([IBM Plex Sans](https://github.com/IBM/plex), trois graisses, chargée avec `expo-font`). La couleur forte est réservée à l'état des fichiers : neutre quand le fichier est disponible, indigo quand il est **archivé** sur SSD, ambre pendant le **rappel**.
 
 - **Explorateur** : le nom du dossier en grand titre, le dossier parent en bouton retour, la liste des fichiers, et un bouton **Envoyer** toujours au même endroit (bas à droite). Les actions longues (téléchargement, synchronisation) et leur confirmation s'affichent dans un bandeau en bas de l'écran, sans bloquer la navigation. Les envois ont leur propre bandeau (fichier en cours, pourcentage, nombre en attente ou en échec) ; le toucher ouvre la liste des envois. On peut continuer à naviguer et à ajouter des fichiers pendant un envoi.
-- **Menu d'un fichier** et **menu général** (⋯ : synchroniser, se déconnecter) en feuille d'actions. Elles remplacent les menus faits avec `Alert.alert` : sur Android, une alerte n'affiche que 3 boutons et ignorait les suivants (le menu d'un fichier en a 4 : « Annuler » disparaissait et le menu ne pouvait plus être fermé sans choisir une action). La feuille se ferme avec « Annuler », en touchant à côté ou avec le bouton retour.
+- **Menu d'un fichier** et **menu général** (⋯ : espace sur le serveur, synchroniser, apparence, se déconnecter) en feuille d'actions. Elles remplacent les menus faits avec `Alert.alert` : sur Android, une alerte n'affiche que 3 boutons et ignorait les suivants (le menu d'un fichier en a 4 : « Annuler » disparaissait et le menu ne pouvait plus être fermé sans choisir une action). La feuille se ferme avec « Annuler », en touchant à côté ou avec le bouton retour.
 - Les confirmations à deux choix (supprimer, remplacer un fichier existant) restent des alertes natives.
 
 **Apparence** : Clair, Sombre ou Système (menu ⋯ › Apparence). En mode Système (par défaut), l'app suit le réglage du téléphone et change de thème dès qu'il change (`userInterfaceStyle: "automatic"` dans `app.json` ; `expo-system-ui` est requis pour qu'Android en tienne compte). Le choix est enregistré dans un petit fichier de préférences (`src/preferences.ts`) et appliqué aussi aux éléments natifs (alertes, clavier) via `Appearance.setColorScheme`. Le thème sombre est volontairement simple : gris neutres et bleu classique pour les actions ; les couleurs d'état gardent leurs familles (violet pour l'archive, ambre pour le rappel). Les contrastes texte / fond atteignent le niveau AA du WCAG dans les deux thèmes.
@@ -103,6 +104,17 @@ L'écran verrouillé recouvre l'app sans la fermer : le dossier ouvert est conse
 Délais : `src/lockPolicy.ts` (testés dans `test/lock.test.ts`). Déverrouillage : relecture des identifiants protégés (`verifyBiometricUnlock()`, `src/storage.ts`), sans dépendance supplémentaire.
 
 Limites : le masquage dans le sélecteur d'apps est fait au mieux (sur Android, la capture peut être prise avant le masquage ; seul `FLAG_SECURE`, qui bloque aussi les captures d'écran, le garantit). Les menus ouverts sont fermés au verrouillage, mais une alerte native déjà affichée (confirmation de suppression...) peut rester visible au-dessus.
+
+## Espace de stockage
+
+Le menu ⋯ affiche, sous le compte, l'espace du serveur (`GET /api/usage`, `getUsage()`) :
+
+- **Cache** : l'espace temporaire où arrivent les envois avant d'être archivés (`used` / `total`) ;
+- **Archive** : le disque SSD des fichiers archivés (`usedArch` / `totalArch`), si le serveur le donne.
+
+Pour chacun : le pourcentage utilisé, une jauge, l'espace utilisé, le total et l'espace libre. La jauge passe à l'ambre à 80 % (« Presque plein ») et au rouge à 90 % (« Plein »). Ce seuil est celui du client Python de référence, qui garde 10 % de marge et refuse au-delà un envoi qui ne tient pas. L'état est toujours écrit, la couleur ne le porte jamais seule. Quand le cache est plein, un bandeau le signale aussi en haut de l'explorateur ; le toucher ouvre le menu.
+
+L'espace est relu à l'arrivée dans l'explorateur, à chaque ouverture du menu, et après un envoi, une suppression ou une synchronisation. Règles et seuils : `src/usage.ts` (testés dans `test/usage.test.ts`) ; jauges : `src/ui/StorageSummary.tsx`. En mode démo, les chiffres sont fictifs et suivent les fichiers de la démo.
 
 ## Transferts
 
@@ -145,6 +157,7 @@ src/
 ├── loginForm.ts             Règles du formulaire de connexion (lien, mot de passe enregistré)
 ├── preferences.ts           Préférences non sensibles (apparence, autorisation de notification déjà demandée)
 ├── lockPolicy.ts            Règles du verrouillage automatique (délais)
+├── usage.ts                 Jauges de l'espace sur le serveur (cache, archive) : niveaux, seuils
 ├── autoLock.ts              Hook useAutoLock : arrière-plan et inactivité
 ├── theme.ts                 Couleurs (clair / sombre), typographie, espacements, useTheme / makeStyles
 ├── ui/
@@ -152,7 +165,8 @@ src/
 │   ├── Button.tsx           Boutons (principal, secondaire, discret)
 │   ├── FileRow.tsx          Ligne de fichier, vignette et état (archivé, rappel en cours)
 │   ├── FolderHeader.tsx     En-tête de dossier (retour, titre)
-│   ├── States.tsx           Dossier vide, erreur, bandeaux d'action et d'envoi
+│   ├── States.tsx           Dossier vide, erreur, avertissement, bandeaux d'action et d'envoi
+│   ├── StorageSummary.tsx   Espace sur le serveur (jauges du cache et de l'archive)
 │   └── TextField.tsx        Champ de saisie avec libellé
 └── screens/
     ├── SettingsScreen.tsx   Connexion
@@ -165,6 +179,7 @@ test/
 ├── agoo.test.ts             Tests du client API (faux serveur, faux transferts)
 ├── transferQueue.test.ts    Tests de la file d'envois (faux client, faux stockage)
 ├── loginForm.test.ts        Tests du formulaire de connexion
+├── usage.test.ts            Tests de l'espace de stockage (réponse du serveur, jauges)
 └── lock.test.ts             Tests des règles de verrouillage
 ```
 
@@ -185,6 +200,7 @@ Le client est un portage TypeScript du client Python de référence [`saitis-net
 | Envoyer            | `POST` puis `PATCH /api/tus/<chemin>` par morceaux, `HEAD` pour reprendre (TUS 1.0.0) |
 | Rappel / déplacer  | `PATCH /api/resources/<chemin>?action=copy&destination=…`      |
 | Synchroniser       | Dépôt TUS d'un fichier sentinelle `_sgbdb/archUnarchAsked`     |
+| Espace             | `GET /api/usage` → cache (`total`, `used`) et archive (`totalArch`, `usedArch`), en octets |
 
 **Robustesse** (identique pour les requêtes d'API, les envois et les téléchargements) :
 
@@ -232,7 +248,8 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 - [x] Notification de transfert sur Android (service de premier plan).
 - [ ] Tester sur téléphone : coupure réseau pendant un envoi, app tuée pendant un envoi, notification Android (13, 14 et 15).
 - [ ] Validation du déplacement de fichiers sur un vrai serveur.
-- [ ] Affichage de l'espace utilisé (`getUsage()` existe déjà côté client).
+- [x] Affichage de l'espace sur le serveur (cache et archive), dans le menu ⋯.
+- [ ] Prévenir avant un envoi qui ne tient pas dans le cache (comme le client Python), au lieu de laisser le serveur le refuser.
 - [ ] Création de dossiers, renommage.
 - [x] Refonte de l'interface (thème, feuilles d'actions, états des fichiers).
 - [x] Mode sombre (Clair / Sombre / Système).

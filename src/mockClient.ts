@@ -7,6 +7,7 @@ import {
   type LocalFile,
   type ResourceItem,
   type UploadOptions,
+  type Usage,
 } from './agoo';
 import { prepareDownload } from './files';
 
@@ -18,6 +19,15 @@ type MockNode = {
   unarchiveAsked: boolean;
   children?: MockNode[];
 };
+
+const GB = 1024 ** 3;
+// Espace fictif du compte de démo : les fichiers de l'arborescence s'y
+// ajoutent (en ligne : cache ; archivés : archive), pour qu'un envoi ou
+// une suppression se voie dans la jauge.
+const DEMO_CACHE_TOTAL = 20 * GB;
+const DEMO_CACHE_BASE = 6.5 * GB;
+const DEMO_ARCHIVE_TOTAL = 500 * GB;
+const DEMO_ARCHIVE_BASE = 180 * GB;
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -166,6 +176,26 @@ export class MockAgooClient implements AgooApi {
       }
     };
     visit(this.root);
+  }
+
+  async getUsage(): Promise<Usage> {
+    await delay(300);
+    let online = 0;
+    let archived = 0;
+    const visit = (nodes: MockNode[]) => {
+      for (const node of nodes) {
+        if (node.children) visit(node.children);
+        else if (node.isOffline) archived += node.size;
+        else online += node.size;
+      }
+    };
+    visit(this.root);
+    return {
+      total: DEMO_CACHE_TOTAL,
+      used: DEMO_CACHE_BASE + online,
+      totalArch: DEMO_ARCHIVE_TOTAL,
+      usedArch: DEMO_ARCHIVE_BASE + archived,
+    };
   }
 
   async uploadFile(remotePath: string, localUri: string, opts: UploadOptions = {}): Promise<void> {

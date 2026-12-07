@@ -696,6 +696,29 @@ describe('nom de fichier local (point 13)', () => {
   });
 });
 
+describe('espace de stockage', () => {
+  it('GET api/usage avec le jeton, réponse vérifiée', async () => {
+    const { client, calls } = setup(
+      withLogin(() => json({ total: 100, used: 40, totalArch: 1000, usedArch: 10 }))
+    );
+    await client.login();
+    assert.deepEqual(await client.getUsage(), { total: 100, used: 40, totalArch: 1000, usedArch: 10 });
+    assert.equal(calls[1].method, 'GET');
+    assert.equal(calls[1].url, `${ROOT}/api/usage`);
+    assert.equal(calls[1].headers['X-Auth'], 'T1');
+  });
+
+  it('réponse inattendue : erreur claire', async () => {
+    const { client } = setup(withLogin(() => json({ quota: 'illimité' })));
+    await client.login();
+    await assert.rejects(client.getUsage(), (e: any) => {
+      assert.ok(e instanceof AgooError);
+      assert.match(e.message, /espace de stockage/);
+      return true;
+    });
+  });
+});
+
 describe('déplacement (point 11)', () => {
   it('garde la requête actuelle (action=copy, rename=true)', async () => {
     const { client, calls } = setup(withLogin(() => text('')));

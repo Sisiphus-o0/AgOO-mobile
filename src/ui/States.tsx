@@ -33,6 +33,34 @@ export function ErrorNotice({ message, onRetry }: { message: string; onRetry?: (
   );
 }
 
+// Avertissement sous le titre (cache du serveur plein...). Touché, il
+// mène au détail.
+export function WarningNotice({
+  message,
+  onPress,
+  accessibilityHint,
+}: {
+  message: string;
+  onPress?: () => void;
+  accessibilityHint?: string;
+}) {
+  const { colors, type } = useTheme();
+  const styles = useStyles();
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={!onPress}
+      accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityHint={accessibilityHint}
+      style={({ pressed }) => [styles.warning, pressed && styles.warningPressed]}
+    >
+      <Ionicons name="warning-outline" size={22} color={colors.amber} />
+      <Text style={[type.body, styles.errorText]}>{message}</Text>
+      {onPress && <Ionicons name="chevron-forward" size={18} color={colors.muted} />}
+    </Pressable>
+  );
+}
+
 // Petit bandeau d'information sous le titre (mode démo...).
 export function Tag({ text }: { text: string }) {
   const styles = useStyles();
@@ -143,6 +171,17 @@ const useStyles = makeStyles(({ colors }) => ({
   },
   errorRow: { flexDirection: 'row', gap: space.sm, alignItems: 'flex-start' },
   errorText: { flex: 1, color: colors.ink },
+  warning: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    marginHorizontal: space.lg,
+    marginTop: space.sm,
+    padding: space.md,
+    borderRadius: radius.field,
+    backgroundColor: colors.amberTint,
+  },
+  warningPressed: { opacity: 0.85 },
   tag: {
     alignSelf: 'flex-start',
     borderRadius: radius.pill,

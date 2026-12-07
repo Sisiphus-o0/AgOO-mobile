@@ -33,12 +33,35 @@ export type ResourceItem = {
   unarchiveAsked: boolean;
 };
 
+// Espace de stockage du compte (GET api/usage), en octets. D'après le
+// client Python de référence :
+//  - total / used : le cache du serveur, espace temporaire où arrivent
+//    les envois avant d'être archivés ;
+//  - totalArch / usedArch : le disque d'archive (SSD). Absents si le
+//    serveur ne les donne pas.
 export type Usage = {
   total: number;
   used: number;
-  totalArch: number;
-  usedArch: number;
+  totalArch?: number;
+  usedArch?: number;
 };
+
+function isByteCount(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0;
+}
+
+// Réponse de api/usage vérifiée : total et used sont obligatoires, les
+// valeurs de l'archive seulement si elles sont toutes les deux valables.
+export function parseUsage(data: unknown): Usage | null {
+  const d = data as Record<string, unknown> | null;
+  if (!d || typeof d !== 'object' || !isByteCount(d.total) || !isByteCount(d.used)) return null;
+  const usage: Usage = { total: d.total, used: d.used };
+  if (isByteCount(d.totalArch) && isByteCount(d.usedArch)) {
+    usage.totalArch = d.totalArch;
+    usage.usedArch = d.usedArch;
+  }
+  return usage;
+}
 
 // Fichier présent sur l'appareil (seul l'URI file:// intéresse l'UI).
 export type LocalFile = { uri: string };
@@ -292,6 +315,7 @@ export interface AgooApi {
   requestUnarchive(path: string): Promise<void>;
   moveFile(sourcePath: string, destinationFolder: string): Promise<void>;
   synchronize(): Promise<void>;
+  getUsage(): Promise<Usage>;
   // La taille déclarée au serveur est toujours celle du fichier local.
   uploadFile(remotePath: string, localUri: string, opts?: UploadOptions): Promise<void>;
   downloadFile(path: string, fileName: string): Promise<LocalFile>;
@@ -562,7 +586,9 @@ export class AgooClient implements AgooApi {
   async getUsage(): Promise<Usage> {
     this.ensureAuth();
     const res = await this.request('GET', 'api/usage');
-    return this.readJson<Usage>(res);
+    const usage = parseUsage(await this.readJson<unknown>(res));
+    if (!usage) throw new AgooError("Réponse inattendue du serveur pour l'espace de stockage.");
+    return usage;
   }
 
   // Métadonnées d'un fichier, ou null s'il n'existe pas (404).
@@ -901,5 +927,6 @@ export function formatBytes(n: number): string {
     v /= 1024;
     i += 1;
   }
-  return `${v.toFixed(v >= 10 || i === 0 ? 0 : 1)} ${units[i]}`;
+  // Virgule décimale, à la française : « 7,4 Go ».
+  return `${v.toFixed(v >= 10 || i === 0 ? 0 : 1).replace('.', ',')} ${units[i]}`;
 }
