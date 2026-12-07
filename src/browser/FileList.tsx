@@ -41,6 +41,7 @@ export default function FileList({ folder, view, bottomSpace, renderItem }: Prop
 
   return (
     <FlatList
+      testID="fichiers"
       style={styles.list}
       data={view.visible}
       keyExtractor={(item) => item.path}

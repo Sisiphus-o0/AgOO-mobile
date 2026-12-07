@@ -79,8 +79,11 @@ export function describeFile(item: ResourceItem): string {
 type Props = {
   item: ResourceItem;
   onPress: () => void;
+  onLongPress?: () => void;
   busy?: boolean;
   disabled?: boolean;
+  // Pendant un choix de fichiers : la ligne est une case, cochée ou non.
+  checked?: boolean;
   // Dans le sélecteur de dossier : pas d'indication d'actions.
   compact?: boolean;
 };
@@ -88,8 +91,10 @@ type Props = {
 export default function FileRow({
   item,
   onPress,
+  onLongPress,
   busy = false,
   disabled = false,
+  checked,
   compact = false,
 }: Props) {
   const { colors, type } = useTheme();
@@ -97,11 +102,17 @@ export default function FileRow({
   const state = fileState(item);
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole={checked === undefined ? 'button' : 'checkbox'}
+      accessibilityState={{ checked }}
       accessibilityLabel={`${item.name}, ${describeFile(item)}`}
       onPress={onPress}
+      onLongPress={onLongPress}
       disabled={disabled || busy}
-      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+      style={({ pressed }) => [
+        styles.row,
+        pressed && styles.rowPressed,
+        disabled && styles.rowDisabled,
+      ]}
     >
       <FileTile item={item} />
       <View style={styles.info}>
@@ -117,6 +128,12 @@ export default function FileRow({
       </View>
       {busy ? (
         <ActivityIndicator color={colors.petrol} />
+      ) : checked !== undefined ? (
+        <Ionicons
+          name={checked ? 'checkmark-circle' : 'ellipse-outline'}
+          size={24}
+          color={checked ? colors.petrol : colors.muted}
+        />
       ) : state === 'folder' ? (
         <Ionicons name="chevron-forward" size={20} color={colors.muted} />
       ) : compact ? null : (
@@ -143,6 +160,7 @@ const useStyles = makeStyles(({ colors }) => ({
     backgroundColor: colors.paper,
   },
   rowPressed: { backgroundColor: colors.pressed },
+  rowDisabled: { opacity: 0.5 },
   tile: { borderRadius: radius.tile, alignItems: 'center', justifyContent: 'center' },
   info: { flex: 1, gap: 2 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },

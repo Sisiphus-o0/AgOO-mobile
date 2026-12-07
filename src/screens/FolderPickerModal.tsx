@@ -1,13 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  FlatList,
-  Modal,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { ActivityIndicator, FlatList, Modal, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   isInFolder,
@@ -18,10 +10,10 @@ import {
   type ResourceItem,
 } from '../agoo';
 import { sortItems } from '../folderView';
-import { fonts, makeStyles, space, TOUCH, useTheme } from '../theme';
+import { makeStyles, space, useTheme } from '../theme';
 import Button from '../ui/Button';
 import FileRow, { RowSeparator } from '../ui/FileRow';
-import FolderHeader, { folderTitle, parentPath } from '../ui/FolderHeader';
+import FolderHeader, { folderTitle, HeaderTextButton, parentPath } from '../ui/FolderHeader';
 import { EmptyState, ErrorNotice } from '../ui/States';
 import { useModalClosed } from '../ui/useModalClosed';
 
@@ -121,20 +113,13 @@ function FolderPicker({
 
   const alreadyHere = isInFolder(filePath, path);
 
-  const cancel = (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onClose}
-      hitSlop={8}
-      style={({ pressed }) => [styles.cancel, pressed && styles.pressed]}
-    >
-      <Text style={styles.cancelLabel}>Annuler</Text>
-    </Pressable>
-  );
-
   return (
     <View style={styles.flex}>
-      <FolderHeader path={path} onBack={() => setPath(parentPath(path))} right={cancel}>
+      <FolderHeader
+        path={path}
+        onBack={() => setPath(parentPath(path))}
+        right={<HeaderTextButton label="Annuler" onPress={onClose} />}
+      >
         <Text style={[type.body, styles.subtitle]} numberOfLines={2}>
           Choisis le dossier où déplacer « {fileName} ».
         </Text>
@@ -181,9 +166,6 @@ const useStyles = makeStyles(({ colors }) => ({
   flex: { flex: 1, backgroundColor: colors.mist },
   listContent: { flexGrow: 1 },
   subtitle: { color: colors.inkSoft },
-  cancel: { minHeight: TOUCH, justifyContent: 'center' },
-  cancelLabel: { fontFamily: fonts.medium, fontSize: 16, color: colors.petrol },
-  pressed: { opacity: 0.55 },
   loader: { marginTop: 64 },
   bar: {
     paddingHorizontal: space.lg,

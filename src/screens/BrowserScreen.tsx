@@ -1,18 +1,23 @@
-import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React, { useEffect, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { isSessionExpiredError, userMessage, type AgooApi, type ResourceItem } from '../agoo';
+import BrowserHeader from '../browser/BrowserHeader';
 import FileList from '../browser/FileList';
 import FileSheet from '../browser/FileSheet';
 import FolderTools from '../browser/FolderTools';
 import MenuSheets, { logoutLabel, type Account } from '../browser/MenuSheets';
+import SelectionBar from '../browser/SelectionBar';
+import SendButton, { SEND_BUTTON_HEIGHT } from '../browser/SendButton';
 import { describeDownload } from '../browser/transferTexts';
 import UploadsBar from '../browser/UploadsBar';
 import UploadSheets from '../browser/UploadSheets';
+import { useCacheRoom } from '../browser/useCacheRoom';
 import { useFilePicker } from '../browser/useFilePicker';
 import { useFolder } from '../browser/useFolder';
 import { useFolderView } from '../browser/useFolderView';
+import { useSelection } from '../browser/useSelection';
+import { useSelectionActions } from '../browser/useSelectionActions';
 import { useUsage } from '../browser/useUsage';
 import ViewSheet from '../browser/ViewSheet';
 import { describeView } from '../browser/viewTexts';
@@ -20,10 +25,10 @@ import { downloadFraction } from '../download';
 import { useDownloads } from '../downloads';
 import { useSyncWatcher } from '../syncs';
 import { cancelledUploads } from '../texts';
-import { fonts, makeStyles, radius, space, TOUCH, useTheme } from '../theme';
+import { makeStyles, space } from '../theme';
 import type { TransferQueue } from '../transferQueue';
 import FileRow from '../ui/FileRow';
-import FolderHeader, { HeaderButtons, HeaderIconButton, parentPath } from '../ui/FolderHeader';
+import { parentPath } from '../ui/FolderHeader';
 import QuestionSheet from '../ui/QuestionSheet';
 import { DownloadBar, ErrorNotice, Tag, TransferBar, WarningNotice } from '../ui/States';
 import { useSheets } from '../ui/useSheets';
@@ -69,7 +74,6 @@ export default function BrowserScreen({
   uploadAccount,
 }: Props) {
   const insets = useSafeAreaInsets();
-  const { colors } = useTheme();
   const styles = useStyles();
 
   // Le serveur répond : les envois coupés repartent.
@@ -82,16 +86,15 @@ export default function BrowserScreen({
   // Feuilles d'actions et questions, une seule à la fois. Elles restent
   // montées et l'on bascule `visible` (voir ActionSheet).
   const { sheets, question, sheetProps } = useSheets(locked);
-  const { pickFiles, checkingRoom } = useFilePicker({
+  const { measureRoom, checkingRoom } = useCacheRoom({ queue, uploadAccount, usage, readUsage });
+  const { pickFiles } = useFilePicker({
     queue,
-    uploadAccount,
     sheets,
     path,
     // Tout le dossier, et non ce qu'un filtre laisse voir : un fichier caché
     // ne doit pas être remplacé sans question.
     items: folder.items,
-    usage,
-    readUsage,
+    measureRoom,
   });
 
   // Fichier du menu ouvert, et fichier à déplacer.
@@ -106,7 +109,18 @@ export default function BrowserScreen({
   const [done, setDone] = useState<string | null>(null);
   // Hauteur du bas de l'écran (bouton, bandeaux) : la liste s'arrête
   // au-dessus.
-  const [bottomHeight, setBottomHeight] = useState(TOUCH + 12);
+  const [bottomHeight, setBottomHeight] = useState(SEND_BUTTON_HEIGHT);
+
+  const selection = useSelection(path, view.visible, locked);
+  const { actions, batchProgress, cancel } = useSelectionActions({
+    client,
+    sheets,
+    selection,
+    measureRoom,
+    currentPath: folder.currentPath,
+    folderChanged,
+    onDone: setDone,
+  });
 
   useEffect(() => {
     if (!done) return;
@@ -298,7 +312,7 @@ export default function BrowserScreen({
 
   // --- Écran ---
 
-  const ongoing = activity ?? (checkingRoom ? "Vérification de l'espace…" : null);
+  const ongoing = activity ?? batchProgress ?? (checkingRoom ? "Vérification de l'espace…" : null);
   const notice = ongoing ?? done;
 
   // Cache du serveur plein : prévenu dans l'explorateur, car les envois
@@ -307,23 +321,17 @@ export default function BrowserScreen({
 
   return (
     <View style={styles.flex}>
-      <FolderHeader
+      <BrowserHeader
         path={path}
+        selection={selection}
         onBack={() => navigate(parentPath(path))}
-        right={
-          <HeaderButtons>
-            <HeaderIconButton icon="search-outline" label="Rechercher" onPress={view.openSearch} />
-            <HeaderIconButton
-              icon="ellipsis-horizontal-circle-outline"
-              label="Menu"
-              onPress={openMenu}
-            />
-          </HeaderButtons>
-        }
+        onSearch={view.openSearch}
+        onMenu={openMenu}
+        onCancelSelection={cancel}
       >
         {isDemo && <Tag text="Démo : fichiers fictifs, aucun serveur contacté" />}
         <FolderTools view={view} />
-      </FolderHeader>
+      </BrowserHeader>
 
       {cacheMeter?.level === 'full' && (
         <WarningNotice
@@ -342,7 +350,12 @@ export default function BrowserScreen({
         renderItem={(item) => (
           <FileRow
             item={item}
-            onPress={() => openItem(item)}
+            onPress={() => (selection.active ? selection.toggle(item) : openItem(item))}
+            // Gardé pendant le choix : sans lui, relever le doigt après l'appui
+            // long qui l'a commencé décocherait le fichier.
+            onLongPress={item.isDir ? undefined : () => selection.toggle(item)}
+            checked={selection.active && !item.isDir ? selection.has(item) : undefined}
+            disabled={selection.active && item.isDir}
             busy={item.path === busyPath || item.path === download?.path}
           />
         )}
@@ -353,15 +366,11 @@ export default function BrowserScreen({
         pointerEvents="box-none"
         onLayout={(e) => setBottomHeight(e.nativeEvent.layout.height)}
       >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Envoyer des fichiers dans ce dossier"
-          onPress={pickFiles}
-          style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
-        >
-          <Ionicons name="cloud-upload-outline" size={22} color={colors.onPetrol} />
-          <Text style={styles.fabLabel}>Envoyer</Text>
-        </Pressable>
+        {selection.active ? (
+          <SelectionBar actions={actions} busy={batchProgress !== null} />
+        ) : (
+          <SendButton onPress={pickFiles} />
+        )}
         {notice && <TransferBar text={notice} done={ongoing === null} />}
         {download && (
           <DownloadBar
@@ -391,6 +400,7 @@ export default function BrowserScreen({
         isDemo={isDemo}
         viewHint={describeView(view)}
         onSync={synchronize}
+        onSelect={selection.start}
         onLogout={confirmLogout}
       />
 
@@ -438,20 +448,4 @@ const useStyles = makeStyles(({ colors }) => ({
     alignItems: 'flex-end',
     gap: space.sm,
   },
-  fab: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.sm,
-    height: TOUCH + 12,
-    paddingHorizontal: space.xl,
-    borderRadius: radius.pill,
-    backgroundColor: colors.petrol,
-    shadowColor: colors.shadow,
-    shadowOpacity: 0.22,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 5,
-  },
-  fabPressed: { backgroundColor: colors.petrolPressed },
-  fabLabel: { fontFamily: fonts.semibold, fontSize: 16, color: colors.onPetrol },
 }));

@@ -74,6 +74,11 @@ export async function open(name: string): Promise<void> {
   await tap(await screen.findByText(name));
 }
 
+// Appui long sur un fichier ou un dossier de la liste.
+export async function hold(name: string): Promise<void> {
+  await userEvent.longPress(await screen.findByText(name));
+}
+
 export async function pressBack(): Promise<void> {
   await act(async () => {
     DeviceEventEmitter.emit('hardwareBackPress');
@@ -114,7 +119,8 @@ export async function setAppState(state: AppStateStatus): Promise<void> {
 
 // --- Questions ---
 
-const anywhere = { includeHiddenElements: true };
+// Même derrière l'écran verrouillé.
+export const anywhere = { includeHiddenElements: true };
 
 // Question posée, ou null. Elle est cherchée même derrière l'écran verrouillé
 // (une fenêtre modale s'affiche par-dessus), et il ne peut y en avoir qu'une.

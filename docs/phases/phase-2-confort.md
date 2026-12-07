@@ -100,7 +100,7 @@ téléphone, ce que des tests ne peuvent qu'imiter. Il est à part, pour ne rien
   - Tests : accents, mots, nombres, tailles égales ; chaque filtre ; préférences anciennes ou illisibles ; le piège ci-dessus ; retour et
     changement de dossier.
 
-- [ ] **Lot 3 — Sélectionner plusieurs fichiers, et les rappeler**
+- [x] **Lot 3 ✅ — Sélectionner plusieurs fichiers, et les rappeler**
   - **Entrer** : un appui long sur un fichier, ou menu ⋯ › « Sélectionner des fichiers ». **Sortir** : « Annuler », le bouton retour
     d'Android, un changement de dossier ou le verrouillage.
   - L'en-tête dit combien de fichiers sont choisis et propose « Tout sélectionner ». Les lignes deviennent des cases à cocher, annoncées
@@ -206,6 +206,13 @@ Quand tu pourras, avec l'APK de la CI (onglet **Actions › APK Android**). Rien
 - Choix faits seul : le tri n'a plus de `localeCompare` du tout, sélecteur de dossier compris ; « œ » se trouve en tapant « oe » ; le clavier de
   la recherche se ferme quand l'app se verrouille (il serait resté par-dessus l'écran verrouillé).
 - La démo a un dossier « Photos » de huit fichiers, archivés ou non.
+
+**Lot 3** (22:36 – 22:45) ✅
+- L'action fichier par fichier est dans `src/batch.ts` ; le choix et ses actions dans `src/browser/useSelection.ts` et `useSelectionActions.ts`.
+- Choix faits seul : « Annuler » (ou le bouton retour) pendant une action l'arrête aussi, une fois le fichier en cours terminé ; le verrouillage,
+  lui, la laisse finir, comme pour un envoi. Après un rappel, les fichiers choisis qui n'étaient pas archivés ne le sont plus.
+- Vu dans le code de React Native : si l'appui long n'était plus géré une fois le choix commencé, relever le doigt décocherait le fichier. Les
+  tests ne le reproduisent pas, un commentaire le dit dans `BrowserScreen.tsx`. À vérifier sur un téléphone.
 
 ## Bilan
 

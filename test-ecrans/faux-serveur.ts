@@ -108,11 +108,16 @@ function answer(method: string, path: string, init: RequestInit): Reply | null {
   const target = decodeURIComponent(resource[1]);
   const parent = target.split('/').slice(0, -1).join('/');
   const siblings = server.folders[parent] ?? [];
+  const found = siblings.find((i) => i.path === `/${target}`);
   if (method === 'GET') {
     const list = server.folders[target];
     if (list) return { status: 200, body: JSON.stringify({ items: list }) };
-    const found = siblings.find((i) => i.path === `/${target}`);
     return found ? { status: 200, body: JSON.stringify(found) } : { status: 404 };
+  }
+  // Rappel : une copie sur place, que le client sépare du déplacement par rename.
+  if (method === 'PATCH' && path.endsWith(`rename=false&destination=/${resource[1]}`)) {
+    if (found) found.unarchiveAsked = true;
+    return { status: found ? 200 : 404 };
   }
   if (method === 'DELETE') {
     server.folders[parent] = siblings.filter((i) => i.path !== `/${target}`);

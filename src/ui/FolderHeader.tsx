@@ -17,6 +17,7 @@ export function parentPath(path: string): string {
 
 type Props = {
   path: string;
+  title?: string; // à la place du nom du dossier
   onBack?: () => void;
   left?: ReactNode; // remplace le bouton retour (ex. « Annuler »)
   right?: ReactNode;
@@ -25,7 +26,7 @@ type Props = {
 
 // En-tête d'un dossier : retour vers le dossier parent (nommé), puis le
 // nom du dossier en grand titre — c'est lui qui dit où l'on se trouve.
-export default function FolderHeader({ path, onBack, left, right, children }: Props) {
+export default function FolderHeader({ path, title, onBack, left, right, children }: Props) {
   const insets = useSafeAreaInsets();
   const { colors, type } = useTheme();
   const styles = useStyles();
@@ -53,10 +54,24 @@ export default function FolderHeader({ path, onBack, left, right, children }: Pr
         {right}
       </View>
       <Text style={type.title} numberOfLines={2} accessibilityRole="header">
-        {folderTitle(path)}
+        {title ?? folderTitle(path)}
       </Text>
       {children}
     </View>
+  );
+}
+
+export function HeaderTextButton({ label, onPress }: { label: string; onPress: () => void }) {
+  const styles = useStyles();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      hitSlop={8}
+      style={({ pressed }) => [styles.textButton, pressed && styles.pressed]}
+    >
+      <Text style={styles.backLabel}>{label}</Text>
+    </Pressable>
   );
 }
 
@@ -111,6 +126,7 @@ const useStyles = makeStyles(({ colors }) => ({
     minHeight: TOUCH,
   },
   backLabel: { fontFamily: fonts.medium, fontSize: 16, color: colors.petrol },
+  textButton: { minHeight: TOUCH, justifyContent: 'center' },
   // La dernière icône, centrée dans son bouton, s'aligne sur le bord du titre.
   buttons: { flexDirection: 'row', marginRight: -10 },
   iconButton: {
