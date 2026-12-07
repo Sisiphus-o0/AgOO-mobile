@@ -9,8 +9,21 @@ const BIOMETRIC_FLAG_KEY = 'agoo_config_biometric_v1';
 
 const PROMPT = 'Déverrouille agOO pour continuer';
 
-function biometricOptions(useBiometrics: boolean): SecureStore.SecureStoreOptions | undefined {
-  return useBiometrics ? { requireAuthentication: true, authenticationPrompt: PROMPT } : undefined;
+// iOS : entrées lisibles seulement quand l'appareil est déverrouillé, et
+// jamais transférées vers un autre appareil (restauration d'une
+// sauvegarde, migration). Par défaut, SecureStore utilise WHEN_UNLOCKED,
+// qui les laisse partir avec la sauvegarde chiffrée. S'applique aux
+// entrées écrites à partir de maintenant : celles d'une version
+// précédente restent lisibles et sont réécrites à la prochaine connexion.
+// Sans effet sur Android (clés du Keystore, jamais sauvegardées).
+const BASE_OPTIONS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+};
+
+function biometricOptions(useBiometrics: boolean): SecureStore.SecureStoreOptions {
+  return useBiometrics
+    ? { ...BASE_OPTIONS, requireAuthentication: true, authenticationPrompt: PROMPT }
+    : BASE_OPTIONS;
 }
 
 // Vrai si l'appareil a un capteur biométrique configuré (empreinte/visage).
@@ -45,7 +58,7 @@ export async function saveConfig(cfg: AgooConfig, useBiometrics: boolean): Promi
   await SecureStore.deleteItemAsync(KEY).catch(() => {});
   try {
     await SecureStore.setItemAsync(KEY, JSON.stringify(cfg), biometricOptions(useBiometrics));
-    await SecureStore.setItemAsync(BIOMETRIC_FLAG_KEY, useBiometrics ? 'true' : 'false');
+    await SecureStore.setItemAsync(BIOMETRIC_FLAG_KEY, useBiometrics ? 'true' : 'false', BASE_OPTIONS);
   } catch (e) {
     await SecureStore.deleteItemAsync(KEY).catch(() => {});
     await SecureStore.deleteItemAsync(BIOMETRIC_FLAG_KEY).catch(() => {});
