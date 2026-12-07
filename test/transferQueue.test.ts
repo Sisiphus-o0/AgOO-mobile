@@ -284,6 +284,19 @@ describe("file d'envois", () => {
     assert.equal(server.calls.length, 2);
   });
 
+  it('erreur système : son texte (chemins...) n’est ni affiché ni enregistré', async () => {
+    const { queue, store } = setup();
+    const server = fakeClient();
+    queue.setClient(server.client, ACCOUNT);
+    add(queue, 'a.pdf');
+    await tick();
+    await server.fail(new Error('EACCES: /data/user/0/io.github.agoo/files/agoo-uploads/1'));
+    const [a] = queue.getSnapshot().entries;
+    assert.equal(a.state, 'failed');
+    assert.equal(a.error, "L'envoi a échoué.");
+    assert.ok(!JSON.stringify(store.saved).includes('/data/'));
+  });
+
   it('session expirée : l’envoi attend la reconnexion, puis reprend', async () => {
     const { queue } = setup();
     const server = fakeClient();

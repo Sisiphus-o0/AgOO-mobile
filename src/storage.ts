@@ -60,15 +60,18 @@ export async function loadConfig(): Promise<AgooConfig | null> {
   return raw ? (JSON.parse(raw) as AgooConfig) : null;
 }
 
+// Échec du déverrouillage dont le message peut être montré tel quel.
+export class UnlockError extends Error {}
+
 // Déverrouillage en cours de session : relit l'entrée protégée, ce qui
 // demande l'empreinte ou le visage. Rejette si l'utilisateur annule ou
-// échoue, ou si les identifiants ont disparu.
+// échoue (erreur native), ou si les identifiants ont disparu (UnlockError).
 export async function verifyBiometricUnlock(): Promise<void> {
   if (!(await isBiometricLockEnabled())) {
-    throw new Error("Le verrouillage par empreinte n'est plus activé : reconnecte-toi.");
+    throw new UnlockError("Le verrouillage par empreinte n'est plus activé : reconnecte-toi.");
   }
   const raw = await SecureStore.getItemAsync(KEY, biometricOptions(true));
-  if (!raw) throw new Error('Identifiants introuvables : reconnecte-toi.');
+  if (!raw) throw new UnlockError('Identifiants introuvables : reconnecte-toi.');
 }
 
 export async function clearConfig(): Promise<void> {

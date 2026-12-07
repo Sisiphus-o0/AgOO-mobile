@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { isSessionExpiredError, type AgooApi, type ResourceItem } from '../agoo';
+import { isSessionExpiredError, userMessage, type AgooApi, type ResourceItem } from '../agoo';
 import { fonts, makeStyles, space, TOUCH, useTheme } from '../theme';
 import Button from '../ui/Button';
 import FileRow from '../ui/FileRow';
@@ -78,7 +78,7 @@ function FolderPicker({
       setFolders(list.filter((i) => i.isDir).sort((a, b) => a.name.localeCompare(b.name)));
     } catch (e: any) {
       if (!isCurrent() || isSessionExpiredError(e)) return;
-      setError(e?.message ?? String(e));
+      setError(userMessage(e));
     } finally {
       if (isCurrent()) setLoading(false);
     }

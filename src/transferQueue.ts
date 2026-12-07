@@ -86,8 +86,12 @@ type Deps = {
   now?: () => number;
 };
 
+// Message d'échec enregistré et affiché : celui d'une AgooError (rédigé
+// pour l'utilisateur, sans URL ni détail interne), sinon un message
+// générique. Reconnue par son nom : ce module n'importe rien d'agoo.ts à
+// l'exécution.
 function errorMessage(e: any): string {
-  return e?.message ?? String(e);
+  return e instanceof Error && e.name === 'AgooError' ? e.message : "L'envoi a échoué.";
 }
 
 export class TransferQueue {

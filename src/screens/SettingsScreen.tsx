@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { AgooClient, AgooConfig } from '../agoo';
+import { userMessage, type AgooClient, type AgooConfig } from '../agoo';
 import { createAgooClient } from '../files';
 import { lockPolicyDescription } from '../lockPolicy';
 import { biometricsAvailable, isBiometricLockEnabled } from '../storage';
@@ -95,19 +95,20 @@ export default function SettingsScreen({
       client = createAgooClient(cfg, onSessionExpired);
       await client.login();
     } catch (e: any) {
-      setError(e?.message ?? String(e));
+      setError(userMessage(e, 'Connexion impossible.'));
       setBusy(false);
       return;
     }
     try {
       // En cas de succès cet écran est démonté : pas de setBusy(false).
       await onConnected(cfg, client, withBiometrics);
-    } catch (e: any) {
-      const detail = e?.message ?? String(e);
+    } catch {
+      // Le texte de l'erreur native (SecureStore) n'est pas montré : il est
+      // technique et en anglais.
       setError(
         withBiometrics
-          ? `Connexion réussie, mais l'enregistrement des identifiants a échoué (empreinte ou visage annulé ?) : ${detail}\n\nRéessaie, ou désactive le verrouillage par empreinte.`
-          : `Connexion réussie, mais l'enregistrement des identifiants a échoué : ${detail}`
+          ? "Connexion réussie, mais l'enregistrement des identifiants a échoué (empreinte ou visage annulé ?).\n\nRéessaie, ou désactive le verrouillage par empreinte."
+          : "Connexion réussie, mais l'enregistrement des identifiants a échoué. Réessaie."
       );
       setBusy(false);
     }

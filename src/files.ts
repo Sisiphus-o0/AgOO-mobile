@@ -3,6 +3,7 @@
 import { Directory, File, FileMode, Paths, UploadType } from 'expo-file-system';
 import {
   AgooClient,
+  AgooError,
   httpStatusFromDownloadError,
   safeLocalFileName,
   type AgooConfig,
@@ -131,7 +132,7 @@ export function downloadDestination(fileName: string): File {
   const dir = downloadsDirectory();
   const destination = new File(dir, safeLocalFileName(fileName));
   if (stripTrailingSlashes(destination.parentDirectory.uri) !== stripTrailingSlashes(dir.uri)) {
-    throw new Error(`Nom de fichier refusé : ${fileName}`);
+    throw new AgooError(`Nom de fichier refusé : ${fileName}`);
   }
   return destination;
 }

@@ -14,7 +14,14 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { formatBytes, isSessionExpiredError, joinPath, type AgooApi, type ResourceItem } from '../agoo';
+import {
+  formatBytes,
+  isSessionExpiredError,
+  joinPath,
+  userMessage,
+  type AgooApi,
+  type ResourceItem,
+} from '../agoo';
 import { discardPickedFile } from '../files';
 import { setTransferNotification, requestTransferNotificationPermission } from '../transferNotification';
 import { shouldDeleteRemoteAfterCancel, type TransferQueue } from '../transferQueue';
@@ -50,15 +57,12 @@ type Props = {
   uploadAccount: string;
 };
 
-function errorMessage(e: any): string {
-  return e?.message ?? String(e);
-}
-
 // Alerte d'erreur, sauf si la session est perdue : l'app est déjà revenue
-// à l'écran de connexion, qui affiche lui-même le message.
+// à l'écran de connexion, qui affiche lui-même le message. Seuls les
+// messages rédigés pour l'utilisateur sont montrés (voir userMessage).
 function showError(e: unknown) {
   if (isSessionExpiredError(e)) return;
-  Alert.alert('Erreur', errorMessage(e));
+  Alert.alert('Erreur', userMessage(e));
 }
 
 const APPEARANCE_LABELS: Record<ThemePreference, string> = {
@@ -173,7 +177,7 @@ export default function BrowserScreen({
       setItems(list);
     } catch (e: any) {
       if (!isCurrent() || isSessionExpiredError(e)) return;
-      setError(errorMessage(e));
+      setError(userMessage(e));
     } finally {
       if (isCurrent()) setLoading(false);
     }
@@ -317,7 +321,7 @@ export default function BrowserScreen({
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(file.uri);
       } else {
-        Alert.alert('Téléchargé', `Fichier enregistré : ${file.uri}`);
+        Alert.alert('Téléchargé', "Le fichier a été téléchargé, mais le partage n'est pas disponible sur cet appareil.");
       }
     } catch (e: any) {
       setActivity(null);
@@ -404,7 +408,7 @@ export default function BrowserScreen({
         queue.enqueue({ name: file.name, folder, remotePath: joinPath(folder, file.name), pickedUri: file.uri, override });
       } catch (e: any) {
         discardPickedFile(file.uri);
-        errors.push(`${file.name} : ${errorMessage(e)}`);
+        errors.push(`${file.name} : ${userMessage(e, 'copie impossible sur le téléphone (espace plein ?)')}`);
       }
     }
     if (errors.length > 0) Alert.alert("Impossible d'ajouter à la file d'envoi", errors.join('\n'));

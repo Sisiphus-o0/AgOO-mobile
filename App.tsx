@@ -4,7 +4,7 @@ import * as SystemUI from 'expo-system-ui';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, BackHandler, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import type { AgooApi, AgooClient, AgooConfig } from './src/agoo';
+import { userMessage, type AgooApi, type AgooClient, type AgooConfig } from './src/agoo';
 import { useAutoLock } from './src/autoLock';
 import { clearDownloads, clearTemporaryFiles, createAgooClient } from './src/files';
 import { MockAgooClient } from './src/mockClient';
@@ -17,6 +17,7 @@ import {
   isBiometricLockEnabled,
   loadConfig,
   saveConfig,
+  UnlockError,
   verifyBiometricUnlock,
 } from './src/storage';
 import { fontAssets, fonts, makeStyles, useTheme } from './src/theme';
@@ -114,10 +115,13 @@ export default function App() {
     try {
       // Peut déclencher un prompt biométrique (empreinte/visage).
       cfg = await loadConfig();
-    } catch (e: any) {
+    } catch {
       // Prompt annulé/échoué : on propose de réessayer plutôt que de
-      // perdre les identifiants enregistrés.
-      setLockError(e?.message ?? 'Authentification annulée ou échouée');
+      // perdre les identifiants enregistrés. Le texte de l'erreur native
+      // (technique, en anglais) n'est pas montré.
+      setLockError(
+        "Déverrouillage annulé ou impossible. Réessaie, ou reconnecte-toi avec « Utiliser un autre compte »."
+      );
       setPhase('locked');
       return;
     }
@@ -138,7 +142,7 @@ export default function App() {
       setClient(newClient);
       setPhase('browser');
     } catch (e: any) {
-      setLoginMessage(e?.message ?? String(e));
+      setLoginMessage(userMessage(e, 'Connexion impossible.'));
       setPhase('settings');
     }
   }
@@ -200,8 +204,8 @@ export default function App() {
       await verifyBiometricUnlock();
       setSessionLocked(false);
       onActivity();
-    } catch (e: any) {
-      setUnlockError(e?.message ?? 'Déverrouillage annulé ou échoué');
+    } catch (e) {
+      setUnlockError(e instanceof UnlockError ? e.message : 'Déverrouillage annulé ou échoué.');
     } finally {
       setUnlocking(false);
     }
