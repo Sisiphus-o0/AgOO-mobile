@@ -6,6 +6,7 @@ const BASE = 'https://agoo.example.com';
 
 // Lien personnel du compte inventé.
 export const LINK = `${BASE}/alice`;
+const WAKE_URL = `${BASE}/cgi-bin/start-fb.cgi`;
 export const CONFIG: AgooConfig = {
   baseUrl: BASE,
   user: 'alice',
@@ -41,6 +42,8 @@ type Server = {
   // Toute requête autre que la connexion reçoit un 401, même avec un nouveau
   // jeton : la session est perdue.
   sessionLost: boolean;
+  // Serveur en veille, que rien ne réveille : 502 partout.
+  asleep: boolean;
   // Réponse choisie par le test ; undefined : la réponse ordinaire.
   intercept: (method: string, path: string) => Reply | Promise<Reply> | undefined;
   // Requêtes reçues (« GET api/usage »), et celles parties ailleurs.
@@ -57,6 +60,7 @@ function initial(): Server {
     usage: { total: 1000 * 1024 ** 2, used: 100 * 1024 ** 2 },
     token: '',
     sessionLost: false,
+    asleep: false,
     intercept: () => undefined,
     calls: [],
     unexpected: [],
@@ -66,6 +70,8 @@ function initial(): Server {
 export const server: Server = initial();
 
 function answer(method: string, path: string, init: RequestInit): Reply | null {
+  if (path === 'réveil') return { status: server.asleep ? 500 : 200 };
+  if (server.asleep) return { status: 502 };
   if (path === 'api/login') {
     const { username, password } = JSON.parse(String(init.body));
     const ok = username === CONFIG.login && password === CONFIG.password;
@@ -76,6 +82,8 @@ function answer(method: string, path: string, init: RequestInit): Reply | null {
   const { 'X-Auth': token } = init.headers as Record<string, string>;
   if (server.sessionLost || token !== server.token) return { status: 401 };
   if (path === 'api/usage') return { status: 200, body: JSON.stringify(server.usage) };
+
+  if (method === 'POST' && path.startsWith('api/tus/')) return { status: 201 };
 
   const resource = /^api\/resources\/(.*?)(\/?)$/.exec(path.split('?')[0]);
   if (!resource) return null;
@@ -104,8 +112,8 @@ function refuse(request: string): never {
 
 async function fakeFetch(url: string, init: RequestInit = {}) {
   const method = String(init.method ?? 'GET');
-  if (!url.startsWith(`${LINK}/`)) refuse(`${method} ${url}`);
-  const path = url.slice(LINK.length + 1);
+  if (url !== WAKE_URL && !url.startsWith(`${LINK}/`)) refuse(`${method} ${url}`);
+  const path = url === WAKE_URL ? 'réveil' : url.slice(LINK.length + 1);
   server.calls.push(`${method} ${path}`);
   // Une régression qui tournerait sans fin échoue au lieu de bloquer.
   if (server.calls.length > MAX_CALLS) refuse('trop de requêtes');

@@ -35,6 +35,10 @@ export function putFile(uri: string, content = '', size = content.length): strin
   return uri;
 }
 
+export function fileContent(uri: string): string | undefined {
+  return disk.get(uri)?.content;
+}
+
 export function diskFiles(): string[] {
   return [...disk.keys()];
 }

@@ -111,7 +111,7 @@ téléphone se font après, avec l'APK (« À tester par toi »).
   - Tests : chaque règle ci-dessus, pour une requête, un envoi et un téléchargement ; le nombre exact d'appels à `/api/login` ; la
     file d'envois continue sans échec.
 
-- [ ] **Lot 4 — Une file d'envois qui ne perd rien**
+- [x] ✅ **Lot 4 — Une file d'envois qui ne perd rien**
   - **Écriture sûre** de `agoo-transfers.json` : un fichier voisin, puis un remplacement. Aujourd'hui, une app tuée pendant l'écriture
     laisse une liste illisible, et tous les envois en attente sont oubliés. À la lecture, la copie voisine sert de secours. La
     logique sort de `uploads.ts` dans un module testé avec Node, comme `credentials.ts`.
@@ -217,6 +217,17 @@ Début : lundi 07/12/2026, 18:25. Aucun nouveau lot (sauf le 9) après 22:25.
   attend la reconnexion au lieu d'échouer (variante du point 1 de l'audit, vue en relisant).
 - Au 4ᵉ 502 de suite, le message est enfin « Le serveur reste indisponible… » : il existait, mais ne pouvait pas s'afficher.
 - Les faux serveurs des tests refusent au-delà d'un nombre de requêtes : une régression qui boucle échoue au lieu de tourner sans fin.
+
+**Lot 4** (18:54 – 19:03) ✅
+- Nouveau module `src/queueStore.ts`. Le remplacement n'est pas d'un seul tenant sur iOS (expo-file-system supprime l'ancien
+  fichier avant de déplacer le nouveau) : une copie complète est donc **plus récente** que la liste, elle est relue en premier et
+  prend sa place avant toute nouvelle écriture. Sans cela, une app tuée deux fois de suite pouvait encore tout perdre (vu par un test).
+- La file est maintenant enregistrée **avant** la suppression d'une copie locale : une app tuée entre les deux ne laisse plus un envoi
+  sans fichier.
+- Nouvelle cause d'échec, « serveur indisponible » (502, 503, 504), relancée seule ; 500 et 507 restent des échecs ordinaires.
+- La place compte ce qui partira tout seul : en attente, reste de l'envoi en cours, échecs passagers. Pas les conflits ni les erreurs.
+- Ajouté en relisant : après une **déconnexion**, plus rien n'entre dans la file (un fichier choisi juste avant partait après coup).
+  Après une **session perdue**, le fichier choisi attend la reconnexion.
 
 ## Bilan
 

@@ -28,8 +28,12 @@ beforeEach(() => {
   });
 });
 
-// La file d'envois est unique dans l'app : elle est vidée entre deux tests.
-afterEach(() => uploadQueue().clear());
+// La file d'envois est unique dans l'app : elle est vidée entre deux tests, et
+// l'envoi en cours a le temps de s'arrêter.
+afterEach(async () => {
+  uploadQueue().clear();
+  await advance(DEMO_REPLY_MS);
+});
 
 export async function startApp(): Promise<void> {
   await render(<App />);

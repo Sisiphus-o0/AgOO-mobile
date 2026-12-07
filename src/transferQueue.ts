@@ -13,9 +13,10 @@
 import type { AgooApi } from './agoo';
 
 export type UploadState = 'queued' | 'running' | 'failed';
-// Cause d'un échec : réseau (nouvel essai automatique au retour dans
-// l'app), fichier déjà présent (proposer de le remplacer), autre.
-export type UploadFailure = 'network' | 'conflict' | 'error';
+// Cause d'un échec : réseau coupé ou serveur indisponible (nouvel essai
+// automatique au retour dans l'app), fichier déjà présent (proposer de le
+// remplacer), autre.
+export type UploadFailure = 'network' | 'unavailable' | 'conflict' | 'error';
 
 export type UploadEntry = {
   id: string;
@@ -24,6 +25,7 @@ export type UploadEntry = {
   folder: string; // dossier de destination ('' = racine)
   remotePath: string;
   localUri: string; // copie rangée dans le dossier de l'app
+  size?: number; // en octets ; inconnue dans les listes d'avant
   override: boolean;
   created: boolean; // l'envoi existe côté serveur : reprise possible
   state: UploadState;
@@ -76,6 +78,36 @@ export function accountKey(cfg: { baseUrl: string; user: string; login: string }
 // d'origine, que le serveur n'a peut-être pas encore touché : on le laisse.
 export function shouldDeleteRemoteAfterCancel(entry: UploadEntry): boolean {
   return entry.created && !entry.override;
+}
+
+// Le serveur ne répond pas : instance qui ne se réveille pas (502), ou
+// intermédiaire qui ne la joint pas (503, 504).
+const UNAVAILABLE_STATUSES = new Set([502, 503, 504]);
+
+function failureOf(e: any): UploadFailure {
+  if (e?.conflict) return 'conflict';
+  if (e?.network) return 'network';
+  return UNAVAILABLE_STATUSES.has(e?.status) ? 'unavailable' : 'error';
+}
+
+// Échec passager : l'envoi repart de lui-même, sans rien demander.
+function restartsAlone(entry: UploadEntry): boolean {
+  return (
+    entry.state === 'failed' && (entry.failure === 'network' || entry.failure === 'unavailable')
+  );
+}
+
+// Octets qui doivent encore partir vers le serveur : les envois en attente
+// (ou qui repartiront d'eux-mêmes) et le reste de celui en cours. Un envoi
+// de taille inconnue ne compte pas.
+export function pendingBytes(
+  entries: UploadEntry[],
+  progress: Record<string, UploadProgress>
+): number {
+  return entries
+    .filter((e) => e.state !== 'failed' || restartsAlone(e))
+    .map((e) => (Number.isFinite(e.size) ? Number(e.size) : 0) - (progress[e.id]?.sent ?? 0))
+    .reduce((sum, left) => sum + Math.max(0, left), 0);
 }
 
 type Deps = {
@@ -150,12 +182,13 @@ export class TransferQueue {
   // --- Compte et client ---
 
   // Client connecté, ou null (déconnecté, session expirée). Seuls les
-  // envois du compte donné sont traités. Un envoi en cours avec un autre
+  // envois du compte donné sont traités ; sans client, le dernier compte
+  // reste celui des fichiers ajoutés (session expirée). Un envoi en cours avec un autre
   // client (session expirée, autre compte) est arrêté et remis en file :
   // il reprendra avec le bon client.
   setClient(client: AgooApi | null, account: string | null): void {
     this.client = client;
-    if (account) this.account = account;
+    if (client && account) this.account = account;
     if (this.running && this.running.client !== client) this.running.abort.abort();
     if (client) this.retryNetworkFailures();
     this.pump();
@@ -169,8 +202,10 @@ export class TransferQueue {
   }
 
   // Déconnexion : abandonne les envois du compte (ou tous), copies
-  // locales comprises.
+  // locales comprises. Plus rien n'entre dans la file jusqu'à la prochaine
+  // connexion : un fichier choisi juste avant ne part pas après coup.
   clear(account?: string): void {
+    if (account === undefined || account === this.account) this.account = null;
     this.drop((e) => account === undefined || e.account === account);
   }
 
@@ -182,6 +217,7 @@ export class TransferQueue {
     remotePath: string;
     pickedUri: string;
     override: boolean;
+    size?: number;
   }): UploadEntry {
     if (!this.account) throw new Error('Aucun compte connecté');
     const id =
@@ -193,6 +229,7 @@ export class TransferQueue {
       folder: input.folder,
       remotePath: input.remotePath,
       localUri: this.deps.files.keep(input.pickedUri, id),
+      size: input.size,
       override: input.override,
       created: false,
       state: 'queued',
@@ -218,14 +255,12 @@ export class TransferQueue {
     this.pump();
   }
 
-  // Remet en file les envois coupés par le réseau (retour dans l'app,
-  // nouvelle connexion).
+  // Remet en file les envois coupés par le réseau ou par un serveur
+  // indisponible (retour dans l'app, nouvelle connexion).
   retryNetworkFailures(): void {
-    if (!this.entries.some((e) => e.state === 'failed' && e.failure === 'network')) return;
+    if (!this.entries.some(restartsAlone)) return;
     this.entries = this.entries.map((e) =>
-      e.state === 'failed' && e.failure === 'network'
-        ? { ...e, state: 'queued', failure: undefined, error: undefined }
-        : e
+      restartsAlone(e) ? { ...e, state: 'queued', failure: undefined, error: undefined } : e
     );
     this.commit();
     this.pump();
@@ -282,10 +317,7 @@ export class TransferQueue {
         },
       });
       if (this.find(entry.id)) {
-        this.entries = this.entries.filter((e) => e.id !== entry.id);
-        this.forgetProgress(entry.id);
-        this.discardFile(entry.localUri);
-        this.commit();
+        this.discardEntries([entry]);
         this.doneListeners.forEach((listener) => listener(entry));
       }
     } catch (e: any) {
@@ -300,12 +332,7 @@ export class TransferQueue {
           // reprendra avec le prochain client.
           this.patch(entry.id, { state: 'queued' });
         } else {
-          const failure: UploadFailure = e?.conflict
-            ? 'conflict'
-            : e?.network
-              ? 'network'
-              : 'error';
-          this.patch(entry.id, { state: 'failed', failure, error: errorMessage(e) });
+          this.patch(entry.id, { state: 'failed', failure: failureOf(e), error: errorMessage(e) });
         }
       }
     } finally {
@@ -319,14 +346,21 @@ export class TransferQueue {
   private drop(predicate: (e: UploadEntry) => boolean): void {
     const dropped = this.entries.filter(predicate);
     if (dropped.length === 0) return;
-    this.entries = this.entries.filter((e) => !predicate(e));
-    dropped.forEach((e) => {
-      this.forgetProgress(e.id);
-      this.discardFile(e.localUri);
-    });
     if (this.running && dropped.some((e) => e.id === this.running?.id)) this.running.abort.abort();
-    this.commit();
+    this.discardEntries(dropped);
     if (!this.running) this.pump();
+  }
+
+  // Sort des envois de la file, copies locales comprises. La file est
+  // enregistrée avant la suppression des copies : une app tuée entre les
+  // deux laisse un fichier en trop (nettoyé au lancement suivant), jamais un
+  // envoi sans fichier.
+  private discardEntries(removed: UploadEntry[]): void {
+    const ids = new Set(removed.map((e) => e.id));
+    this.entries = this.entries.filter((e) => !ids.has(e.id));
+    ids.forEach((id) => this.forgetProgress(id));
+    this.commit();
+    removed.forEach((e) => this.discardFile(e.localUri));
   }
 
   private notify(entry: UploadEntry, progress: number | null): void {

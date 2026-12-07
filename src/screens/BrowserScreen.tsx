@@ -29,9 +29,9 @@ import {
   setTransferNotification,
   requestTransferNotificationPermission,
 } from '../transferNotification';
-import { shouldDeleteRemoteAfterCancel, type TransferQueue } from '../transferQueue';
+import { pendingBytes, shouldDeleteRemoteAfterCancel, type TransferQueue } from '../transferQueue';
 import { useUploads, type UploadEntry, type UploadProgress } from '../uploads';
-import { fitsInCache, meter, uploadRoom, type UsageState } from '../usage';
+import { fitsInCache, meter, uploadRoom, USAGE_CHECK_MS, within, type UsageState } from '../usage';
 import {
   fonts,
   makeStyles,
@@ -105,6 +105,8 @@ function describeUpload(entry: UploadEntry, progress?: UploadProgress): string {
   if (entry.failure === 'conflict')
     return `Un fichier du même nom existe déjà dans ${folderTitle(entry.folder)}.`;
   if (entry.failure === 'network') return "Connexion perdue. Nouvel essai au retour dans l'app.";
+  if (entry.failure === 'unavailable')
+    return "Le serveur ne répond pas. Nouvel essai au retour dans l'app.";
   return `Échec : ${entry.error ?? 'erreur inconnue'}`;
 }
 
@@ -138,6 +140,9 @@ export default function BrowserScreen({
   // Action longue en cours (bandeau du bas) et confirmation qui suit.
   const [activity, setActivity] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  // Espace en cours de vérification avant un envoi : à part, pour ne pas
+  // effacer le bandeau d'une autre action.
+  const [checkingRoom, setCheckingRoom] = useState(false);
 
   // Feuilles d'actions : elles restent montées et l'on bascule `visible`
   // (voir ActionSheet). Le fichier ciblé est gardé à part pour que le
@@ -159,6 +164,16 @@ export default function BrowserScreen({
   // Hauteur du bas de l'écran (bouton, bandeaux) : la liste s'arrête
   // au-dessus.
   const [bottomHeight, setBottomHeight] = useState(TOUCH + 12);
+
+  // Faux dès que l'écran n'est plus là (déconnexion, session perdue) : une
+  // action encore en cours n'y affiche alors plus rien.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   // Dossier affiché et numéro du dernier chargement lancé : une réponse
   // qui arrive pour un autre dossier (navigation rapide) ou après un
@@ -246,16 +261,23 @@ export default function BrowserScreen({
   // et après ce qui le change (envoi, suppression, synchronisation). Les
   // valeurs déjà affichées restent pendant la relecture ; seule la
   // dernière réponse compte.
+  const readUsage = useCallback(
+    async (seq = ++usageSeq.current) => {
+      const value = await client.getUsage();
+      if (seq === usageSeq.current) setUsage({ status: 'ready', usage: value });
+      return value;
+    },
+    [client]
+  );
   const refreshUsage = useCallback(async () => {
     const seq = ++usageSeq.current;
     try {
-      const value = await client.getUsage();
-      if (seq === usageSeq.current) setUsage({ status: 'ready', usage: value });
+      await readUsage(seq);
     } catch (e) {
       if (seq !== usageSeq.current || isSessionExpiredError(e)) return;
       setUsage({ status: 'error', message: userMessage(e) });
     }
-  }, [client]);
+  }, [readUsage]);
   const refreshUsageRef = useRef(refreshUsage);
   useEffect(() => {
     refreshUsageRef.current = refreshUsage;
@@ -508,6 +530,7 @@ export default function BrowserScreen({
           remotePath: joinPath(folder, file.name),
           pickedUri: file.uri,
           override,
+          size: file.size,
         });
       } catch (e) {
         discardPickedFile(file.uri);
@@ -516,7 +539,9 @@ export default function BrowserScreen({
         );
       }
     }
-    if (errors.length > 0) Alert.alert("Impossible d'ajouter à la file d'envoi", errors.join('\n'));
+    if (errors.length > 0 && mounted.current) {
+      Alert.alert("Impossible d'ajouter à la file d'envoi", errors.join('\n'));
+    }
   }
 
   function discardFiles(files: PickedFile[]) {
@@ -576,29 +601,38 @@ export default function BrowserScreen({
   }
 
   // Place dans le cache du serveur, vérifiée comme le fait le client
-  // Python de référence (10 % gardés en réserve). S'il n'y en a pas assez,
-  // on prévient et l'utilisateur choisit ; si l'espace est inconnu, rien
-  // n'est bloqué.
+  // Python de référence (10 % gardés en réserve), envois déjà en file
+  // compris. S'il n'y en a pas assez, on prévient et l'utilisateur choisit ;
+  // si l'espace est inconnu (réponse trop longue à venir), rien n'est bloqué.
   async function confirmCacheRoom(files: PickedFile[]): Promise<boolean> {
     let current: Usage | null = usage.status === 'ready' ? usage.usage : null;
+    setCheckingRoom(true);
     try {
-      const seq = ++usageSeq.current;
-      current = await client.getUsage();
-      if (seq === usageSeq.current) setUsage({ status: 'ready', usage: current });
+      current = await within(readUsage(), USAGE_CHECK_MS);
     } catch {
       // Espace illisible : on garde la dernière valeur connue.
+    } finally {
+      setCheckingRoom(false);
     }
     const total = files.reduce((sum, f) => sum + f.size, 0);
-    if (fitsInCache(current, total) !== false) return true;
+    // La file a pu avancer pendant l'attente : on lit son état du moment.
+    const snapshot = queue.getSnapshot();
+    const waiting = pendingBytes(
+      snapshot.entries.filter((e) => e.account === uploadAccount),
+      snapshot.progress
+    );
+    if (fitsInCache(current, waiting + total) !== false) return true;
     const room = uploadRoom(current) ?? 0;
     const what =
       files.length > 1 ? `Les ${files.length} fichiers choisis font` : 'Le fichier choisi fait';
+    const waitingText =
+      waiting > 0 ? `, en plus des ${formatBytes(waiting)} qui attendent déjà de partir` : '';
     const roomText =
       room > 0 ? `n'a plus que ${formatBytes(room)} de libre` : "n'a plus de place libre";
     return new Promise((resolve) => {
       Alert.alert(
         'Pas assez de place dans le cache',
-        `${what} ${formatBytes(total)}, mais le cache du serveur ${roomText} pour les envois (10 % sont gardés en réserve). L'envoi risque d'être refusé.`,
+        `${what} ${formatBytes(total)}${waitingText}, mais le cache du serveur ${roomText} pour les envois (10 % sont gardés en réserve). L'envoi risque d'être refusé.`,
         [
           { text: 'Annuler', style: 'cancel', onPress: () => resolve(false) },
           { text: 'Envoyer quand même', onPress: () => resolve(true) },
@@ -674,7 +708,8 @@ export default function BrowserScreen({
     );
   }
 
-  const notice = activity ?? done;
+  const ongoing = activity ?? (checkingRoom ? "Vérification de l'espace…" : null);
+  const notice = ongoing ?? done;
 
   // Bandeau des envois : celui en cours, sinon ceux en attente ou en échec.
   const runningUpload = uploads.find((e) => e.state === 'running');
@@ -829,7 +864,7 @@ export default function BrowserScreen({
           <Ionicons name="cloud-upload-outline" size={22} color={colors.onPetrol} />
           <Text style={styles.fabLabel}>Envoyer</Text>
         </Pressable>
-        {notice && <TransferBar text={notice} done={activity === null} />}
+        {notice && <TransferBar text={notice} done={ongoing === null} />}
         {uploadBar}
       </View>
 

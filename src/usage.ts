@@ -61,3 +61,21 @@ export function fitsInCache(usage: Usage | null, bytes: number): boolean | null 
   const room = uploadRoom(usage);
   return room === null ? null : bytes <= room;
 }
+
+// Attente maximale de l'espace avant un envoi (un serveur en veille met bien
+// plus longtemps à répondre) : au-delà, l'espace est inconnu.
+export const USAGE_CHECK_MS = 10_000;
+
+// Résultat d'une promesse, ou null s'il n'est pas arrivé à temps. Elle
+// continue ; ce qu'elle devient ensuite (erreur comprise) est ignoré.
+export async function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

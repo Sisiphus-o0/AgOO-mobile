@@ -15,6 +15,7 @@ import {
 import {
   accountKey,
   DEMO_ACCOUNT,
+  pendingBytes,
   shouldDeleteRemoteAfterCancel,
   TransferQueue,
   type QueueStore,
@@ -155,13 +156,20 @@ function setup(opts: { initial?: UploadEntry[]; failLoad?: boolean } = {}) {
   return { queue, store, files, notifier };
 }
 
-function add(queue: TransferQueue, name: string, folder = 'Documents', override = false) {
+function add(
+  queue: TransferQueue,
+  name: string,
+  folder = 'Documents',
+  override = false,
+  size?: number
+) {
   return queue.enqueue({
     name,
     folder,
     remotePath: folder ? `${folder}/${name}` : name,
     pickedUri: `file:///cache/DocumentPicker/${name}`,
     override,
+    size,
   });
 }
 
@@ -298,6 +306,82 @@ describe("file d'envois", () => {
     await tick();
     assert.equal(server.calls.length, 2);
     assert.equal(server.calls[1].opts.override, true);
+  });
+
+  for (const status of [502, 503, 504]) {
+    it(`serveur qui ne se réveille pas (${status}) : repart au retour dans l’app`, async () => {
+      const { queue, store } = setup();
+      const server = fakeClient();
+      queue.setClient(server.client, ACCOUNT);
+      add(queue, 'a.pdf');
+      await tick();
+      server.calls[0].opts.onCreated?.();
+      await server.fail(new AgooError('réveil raté', { status }));
+      assert.equal(queue.getSnapshot().entries[0].state, 'failed');
+      assert.equal(queue.getSnapshot().entries[0].failure, 'unavailable');
+      assert.equal(lastSaved(store)[0].failure, 'unavailable');
+      assert.equal(server.calls.length, 1, 'pas de nouvel essai immédiat');
+
+      queue.retryNetworkFailures();
+      await tick();
+      assert.deepEqual(states(queue), ['running']);
+      assert.equal(server.calls[1].opts.resume, true);
+      await server.finish();
+      assert.deepEqual(states(queue), []);
+    });
+  }
+
+  it('serveur indisponible, puis app relancée : repart dès la connexion', async () => {
+    const { queue } = setup({
+      initial: [entry({ state: 'failed', failure: 'unavailable', error: 'réveil raté' })],
+    });
+    const server = fakeClient();
+    queue.setClient(server.client, ACCOUNT);
+    await tick();
+    assert.equal(server.calls.length, 1);
+    assert.equal(queue.getSnapshot().entries[0].error, undefined);
+  });
+
+  it('autre erreur du serveur (500, 507) : échec ordinaire, rien ne repart seul', async () => {
+    for (const status of [500, 507]) {
+      const { queue } = setup();
+      const server = fakeClient();
+      queue.setClient(server.client, ACCOUNT);
+      add(queue, 'a.pdf');
+      await tick();
+      await server.fail(new AgooError('erreur', { status }));
+      assert.equal(queue.getSnapshot().entries[0].failure, 'error');
+      queue.retryNetworkFailures();
+      await tick();
+      assert.equal(server.calls.length, 1);
+    }
+  });
+
+  it('avec le vrai client, un serveur qui reste en veille n’échoue pas pour de bon', async () => {
+    let asleep = false;
+    const client = realClient({
+      upload: async () => ({ status: asleep ? 502 : 204 }),
+      fetch: async (url) => {
+        if (url.endsWith('/cgi-bin/start-fb.cgi')) return new Response('', { status: 500 });
+        if (url.endsWith('/api/login')) return new Response('T1');
+        return new Response('', { status: asleep ? 502 : 201 });
+      },
+    });
+    await client.login();
+    asleep = true;
+    const { queue } = setup();
+    queue.setClient(client, ACCOUNT);
+    add(queue, 'a.pdf');
+    add(queue, 'b.pdf');
+    for (let i = 0; i < 10; i++) await tick();
+    assert.deepEqual(
+      queue.getSnapshot().entries.map((e) => e.failure),
+      ['unavailable', 'unavailable']
+    );
+    asleep = false;
+    queue.retryNetworkFailures();
+    for (let i = 0; i < 10; i++) await tick();
+    assert.deepEqual(states(queue), []);
   });
 
   it('409 sans conflit de nom (position décalée) : échec ordinaire, pas « remplacer »', async () => {
@@ -616,6 +700,103 @@ describe('session renouvelée pendant la file', () => {
     assert.deepEqual(expired, []);
     assert.equal(files.discarded.length, 3);
     assert.equal(logins, 3); // la première, puis une par jeton expiré
+  });
+});
+
+describe('taille des envois en file', () => {
+  it('la taille donnée est enregistrée, et reste facultative', () => {
+    const { queue, store } = setup();
+    queue.setClient(fakeClient().client, ACCOUNT);
+    add(queue, 'a.pdf', '', false, 1_500);
+    add(queue, 'b.pdf');
+    assert.deepEqual(
+      lastSaved(store).map((e) => e.size),
+      [1_500, undefined]
+    );
+  });
+
+  it('compte ce qui va partir : en attente, et le reste de celui en cours', () => {
+    const entries = [
+      entry({ id: 'a', state: 'running', size: 100 }),
+      entry({ id: 'b', state: 'queued', size: 30 }),
+      entry({ id: 'c', state: 'queued' }), // ancienne liste : taille inconnue
+    ];
+    assert.equal(pendingBytes(entries, {}), 130);
+    assert.equal(pendingBytes(entries, { a: { sent: 60, total: 100 } }), 70);
+    // Avancement incohérent : jamais de place « rendue ».
+    assert.equal(pendingBytes(entries, { a: { sent: 500, total: 500 } }), 30);
+    assert.equal(pendingBytes([], {}), 0);
+  });
+
+  it('un échec compte s’il repart de lui-même, pas s’il attend une décision', () => {
+    const failed = (failure: UploadEntry['failure']) =>
+      pendingBytes([entry({ state: 'failed', failure, size: 10 })], {});
+    assert.equal(failed('network'), 10);
+    assert.equal(failed('unavailable'), 10);
+    assert.equal(failed('conflict'), 0);
+    assert.equal(failed('error'), 0);
+  });
+
+  it('taille illisible dans une liste enregistrée : ignorée', () => {
+    for (const size of ['12', null, NaN, -5]) {
+      assert.equal(pendingBytes([entry({ size: size as never })], {}), 0);
+    }
+  });
+});
+
+describe('fichiers choisis avant la fin de la session', () => {
+  it('session perdue : le fichier entre dans la file et attend la reconnexion', () => {
+    const { queue } = setup();
+    queue.setClient(fakeClient().client, ACCOUNT);
+    queue.setClient(null, ACCOUNT);
+    add(queue, 'a.pdf');
+    assert.deepEqual(states(queue), ['queued']);
+  });
+
+  it('déconnexion : plus rien n’entre dans la file', () => {
+    const { queue } = setup();
+    queue.setClient(fakeClient().client, ACCOUNT);
+    queue.clear();
+    // L'app ne change de compte qu'un peu après.
+    queue.setClient(null, ACCOUNT);
+    assert.throws(() => add(queue, 'a.pdf'));
+    queue.setClient(fakeClient().client, ACCOUNT);
+    add(queue, 'a.pdf');
+    assert.deepEqual(states(queue), ['running']);
+  });
+
+  it('démo quittée : plus rien n’y entre ; quitter la démo ne ferme pas le vrai compte', () => {
+    const { queue } = setup();
+    queue.setClient(fakeClient().client, DEMO_ACCOUNT);
+    queue.clear(DEMO_ACCOUNT);
+    assert.throws(() => add(queue, 'a.pdf'));
+    queue.setClient(fakeClient().client, ACCOUNT);
+    queue.clear(DEMO_ACCOUNT);
+    add(queue, 'a.pdf');
+    assert.deepEqual(states(queue), ['running']);
+  });
+});
+
+describe('app tuée à la fin d’un envoi', () => {
+  it('la file est enregistrée avant la suppression de la copie : jamais d’envoi sans fichier', async () => {
+    const order: string[] = [];
+    const server = fakeClient();
+    const queue = new TransferQueue({
+      store: { load: () => [], save: (entries) => order.push(`enregistre ${entries.length}`) },
+      files: { ...fakeFiles(), discard: (uri) => order.push(`supprime ${uri}`) },
+      newId: () => 'id1',
+    });
+    queue.setClient(server.client, ACCOUNT);
+    add(queue, 'a.pdf');
+    await tick();
+    order.length = 0;
+    await server.finish();
+    assert.deepEqual(order, ['enregistre 0', 'supprime file:///docs/agoo-uploads/id1']);
+
+    add(queue, 'b.pdf');
+    order.length = 0;
+    queue.clear();
+    assert.deepEqual(order.slice(0, 2), ['enregistre 0', 'supprime file:///docs/agoo-uploads/id1']);
   });
 });
 

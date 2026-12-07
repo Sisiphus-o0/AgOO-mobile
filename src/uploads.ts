@@ -3,7 +3,7 @@
 // l'app.
 //
 // - La liste des envois est enregistrée dans Documents/agoo-transfers.json
-//   (compte, nom, dossier de destination, état ; aucun identifiant).
+//   (compte, nom, taille, dossier de destination, état ; aucun identifiant).
 // - Les fichiers en attente sont rangés dans Documents/agoo-uploads :
 //   contrairement au cache, ce dossier n'est jamais vidé par l'app ni par
 //   le système. Chaque fichier y est supprimé dès qu'il est envoyé ou que
@@ -13,11 +13,11 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import type { AgooApi } from './agoo';
 import { isInside } from './files';
+import { createQueueStore } from './queueStore';
 import { setTransferNotification } from './transferNotification';
 import {
   TransferQueue,
   type QueueFiles,
-  type QueueStore,
   type UploadEntry,
   type UploadProgress,
 } from './transferQueue';
@@ -25,52 +25,36 @@ import {
 export { accountKey, DEMO_ACCOUNT } from './transferQueue';
 export type { UploadEntry, UploadProgress } from './transferQueue';
 
-const QUEUE_FILE = 'agoo-transfers.json';
+// La liste, et sa copie le temps d'une écriture (voir queueStore.ts).
+const QUEUE_FILES = { main: 'agoo-transfers.json', copy: 'agoo-transfers.new.json' };
 const UPLOADS_DIR = 'agoo-uploads';
-const STATES = new Set(['queued', 'running', 'failed']);
 
-function queueFile(): File {
-  return new File(Paths.document, QUEUE_FILE);
+function queueFile(name: keyof typeof QUEUE_FILES): File {
+  return new File(Paths.document, QUEUE_FILES[name]);
 }
 
 function uploadsDirectory(): Directory {
   return new Directory(Paths.document, UPLOADS_DIR);
 }
 
-// Entrée relue depuis le fichier : on ne garde que ce qui est complet.
-function isEntry(v: any): v is UploadEntry {
-  return (
-    v != null &&
-    typeof v.id === 'string' &&
-    typeof v.account === 'string' &&
-    typeof v.name === 'string' &&
-    typeof v.folder === 'string' &&
-    typeof v.remotePath === 'string' &&
-    typeof v.localUri === 'string' &&
-    typeof v.override === 'boolean' &&
-    typeof v.created === 'boolean' &&
-    STATES.has(v.state) &&
-    typeof v.addedAt === 'number'
-  );
-}
-
-const store: QueueStore = {
-  load() {
-    const file = queueFile();
-    if (!file.exists) return [];
-    const data = JSON.parse(file.textSync());
-    return Array.isArray(data?.uploads) ? data.uploads.filter(isEntry) : [];
+const store = createQueueStore({
+  read(name) {
+    const file = queueFile(name);
+    return file.exists ? file.textSync() : null;
   },
-  save(entries) {
-    const file = queueFile();
-    if (entries.length === 0) {
-      if (file.exists) file.delete();
-      return;
-    }
+  writeCopy(content) {
+    const file = queueFile('copy');
     if (!file.exists) file.create({ intermediates: true });
-    file.write(JSON.stringify({ version: 1, uploads: entries }));
+    file.write(content);
   },
-};
+  replaceWithCopy() {
+    queueFile('copy').moveSync(queueFile('main'), { overwrite: true });
+  },
+  remove(name) {
+    const file = queueFile(name);
+    if (file.exists) file.delete();
+  },
+});
 
 const files: QueueFiles = {
   keep(pickedUri, id) {
@@ -128,8 +112,8 @@ export function uploadQueue(): TransferQueue {
   return queue;
 }
 
-// Branche la file sur le client connecté (App). Au retour dans l'app,
-// les envois coupés par le réseau repartent d'eux-mêmes.
+// Branche la file sur le client connecté (App). Au retour dans l'app, les
+// envois coupés (réseau, serveur indisponible) repartent d'eux-mêmes.
 export function useUploadQueue(client: AgooApi | null, account: string | null): TransferQueue {
   const q = uploadQueue();
   useEffect(() => {

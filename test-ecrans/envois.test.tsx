@@ -1,7 +1,10 @@
-// Envois et déconnexion, en mode démo (la démo simule un envoi de 3 s).
+// Envois et déconnexion : en mode démo (qui simule un envoi de 3 s), puis avec
+// un compte connecté au faux serveur.
 import { screen } from '@testing-library/react-native';
 import { uploadQueue } from '../src/uploads';
-import { diskFiles } from './faux-fichiers';
+import { USAGE_CHECK_MS } from '../src/usage';
+import { diskFiles, fileContent, network } from './faux-fichiers';
+import { server } from './faux-serveur';
 import {
   advance,
   answer,
@@ -10,6 +13,8 @@ import {
   pickFiles,
   press,
   question,
+  setAppState,
+  startConnected,
   startDemo,
 } from './outils';
 
@@ -91,5 +96,150 @@ describe('déconnexion', () => {
     expect(screen.getByText('Se connecter')).toBeOnTheScreen();
     expect(pending()).toEqual([]);
     expect(diskFiles()).toEqual([]);
+  });
+});
+
+const MB = 1024 ** 2;
+const CHECKING = "Vérification de l'espace…";
+
+// Transfert natif qui dure jusqu'à son annulation, ou qui aboutit aussitôt.
+const stuck: typeof network.upload = (_url, _file, { signal }) =>
+  new Promise((_resolve, reject) => {
+    signal?.addEventListener('abort', () => reject(new Error('annulé')));
+  });
+const sent: typeof network.upload = async () => ({ status: 204 });
+
+// L'espace demandé au serveur n'arrive jamais.
+function hideUsage() {
+  server.intercept = (_method, path) =>
+    path === 'api/usage' ? new Promise<never>(() => {}) : undefined;
+}
+
+describe('file enregistrée', () => {
+  it('l’envoi en attente est sur le disque, avec sa taille et sans copie oubliée', async () => {
+    network.upload = stuck;
+    await startConnected();
+    await pickFiles({ name: 'photo.jpg', size: 5 * MB });
+    await advance(0);
+    const saved = JSON.parse(fileContent('file:///documents/agoo-transfers.json') ?? '');
+    expect(saved.uploads).toMatchObject([{ name: 'photo.jpg', size: 5 * MB, state: 'running' }]);
+    expect(diskFiles().filter((uri) => uri.endsWith('.json'))).toHaveLength(1);
+  });
+
+  it('serveur qui ne se réveille pas : le dit, et l’envoi repart au retour dans l’app', async () => {
+    network.upload = sent;
+    await startConnected();
+    server.asleep = true;
+    await pickFiles({ name: 'photo.jpg' });
+    await advance(1_000);
+    await press(/^Un envoi n'a pas abouti/);
+    expect(
+      screen.getByText("Le serveur ne répond pas. Nouvel essai au retour dans l'app.")
+    ).toBeOnTheScreen();
+
+    server.asleep = false;
+    await setAppState('background');
+    await setAppState('active');
+    await advance(1_000);
+    expect(pending()).toEqual([]);
+  });
+});
+
+describe('espace vérifié avant un envoi', () => {
+  it('l’attente se voit, et ne dure pas plus de 10 s', async () => {
+    network.upload = stuck;
+    await startConnected();
+    hideUsage();
+    await pickFiles({ name: 'photo.jpg' });
+    expect(screen.getByText(CHECKING)).toBeOnTheScreen();
+    await advance(USAGE_CHECK_MS - 200);
+    expect(screen.getByText(CHECKING)).toBeOnTheScreen();
+    expect(pending()).toEqual([]);
+    await advance(200);
+    expect(screen.queryByText(CHECKING)).toBeNull();
+    expect(question()).toBeNull();
+    expect(pending()).toEqual(['photo.jpg']);
+  });
+
+  it('espace inconnu : un envoi trop gros n’est pas bloqué non plus', async () => {
+    network.upload = stuck;
+    await startConnected();
+    hideUsage();
+    await pickFiles({ name: 'film.mkv', size: 5_000 * MB });
+    await advance(USAGE_CHECK_MS);
+    expect(question()).toBeNull();
+    expect(pending()).toEqual(['film.mkv']);
+  });
+
+  it('les envois déjà en file comptent', async () => {
+    // 1 000 Mo en tout, 100 utilisés, 10 % de réserve : reste 800 Mo.
+    network.upload = stuck;
+    await startConnected();
+    await pickFiles({ name: 'a.mkv', size: 500 * MB });
+    await advance(0);
+    expect(question()).toBeNull();
+    await pickFiles({ name: 'b.mkv', size: 300 * MB });
+    await advance(0);
+    expect(question()).toBeNull(); // 800 Mo tout juste
+    await pickFiles({ name: 'c.mkv', size: 1 * MB });
+    await advance(0);
+    expect(question()).toMatchObject({
+      title: 'Pas assez de place dans le cache',
+      answers: ['Annuler', 'Envoyer quand même'],
+    });
+    expect(question()?.message).toContain(
+      'Le fichier choisi fait 1,0 Mo, en plus des 800 Mo qui attendent déjà de partir, mais'
+    );
+    await answer('Annuler');
+    expect(pending()).toEqual(['a.mkv', 'b.mkv']);
+    expect(diskFiles().some((uri) => uri.includes('c.mkv'))).toBe(false);
+  });
+
+  it('sans file, le message n’en parle pas ; « Envoyer quand même » envoie', async () => {
+    network.upload = stuck;
+    await startConnected();
+    await pickFiles({ name: 'film.mkv', size: 900 * MB });
+    await advance(0);
+    expect(question()?.message).toContain('Le fichier choisi fait 900 Mo, mais le cache');
+    await answer('Envoyer quand même');
+    expect(pending()).toEqual(['film.mkv']);
+  });
+
+  it('session perdue pendant l’attente : le fichier attend la reconnexion', async () => {
+    network.upload = sent;
+    await startConnected();
+    server.sessionLost = true;
+    await pickFiles({ name: 'photo.jpg' });
+    await screen.findByText(/Session expirée/);
+    expect(pending()).toEqual(['photo.jpg']);
+    server.sessionLost = false;
+    await press('Se connecter');
+    await screen.findByText('notes.txt');
+    await advance(0);
+    expect(pending()).toEqual([]);
+    expect(server.calls).toContain('POST api/tus/photo.jpg?override=false');
+  });
+
+  it('déconnexion pendant une question : « Remplacer » n’envoie plus rien', async () => {
+    await startConnected();
+    await pickFiles({ name: 'notes.txt' });
+    await advance(0);
+    expect(question()?.title).toBe('Ce fichier existe déjà');
+    uploadQueue().clear(); // déconnexion depuis l'écran verrouillé
+    await answer('Remplacer');
+    expect(pending()).toEqual([]);
+    expect(diskFiles()).toEqual([]);
+  });
+
+  it('déconnexion pendant l’attente : rien ne part, la copie est jetée', async () => {
+    await startConnected();
+    hideUsage();
+    await pickFiles({ name: 'photo.jpg' });
+    await press('Menu');
+    await press('Se déconnecter');
+    await advance(USAGE_CHECK_MS);
+    expect(pending()).toEqual([]);
+    expect(diskFiles()).toEqual([]);
+    expect(question()).toBeNull();
   });
 });
