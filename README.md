@@ -293,7 +293,6 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 
 ## Limites connues
 
-- **Session expirée pendant une file d'envois** : tous les envois en attente passent « en échec » et doivent être relancés à la main ([audit du 2026-12-07](docs/rapport-audit-2026-12-07.md), point 1).
 - **Notification Android** : le code natif (`modules/transfer-notification`) compile (build GitHub Actions), mais n'a pas encore été essayé sur un téléphone. À vérifier avec l'APK de test avant de s'y fier.
 - **iOS** : pas de notification ni de service équivalent ; un long envoi ne progresse en arrière-plan que pour le morceau en cours (voir [Transferts](#transferts)).
 - Les téléchargements ne reprennent pas après une coupure.

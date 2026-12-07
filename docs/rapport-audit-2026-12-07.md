@@ -3,7 +3,7 @@
 > [!NOTE]
 > Audit de `master` au commit `e2d9360`. Les numéros de ligne renvoient à ce commit. La colonne « Sur `suite` » donne l'état de chaque point sur la branche `suite` au commit `9c72aeb` (elle contient aussi `securite` et `stockage`), vérifié dans le code de cette branche.
 >
-> Depuis, `suite` a été fusionnée dans `master` : la colonne « Sur `suite` » décrit donc maintenant `master` (les points « Ouvert » et « Toujours présent » le restent). L'état à jour est dans le [README](../README.md).
+> Depuis, `suite` a été fusionnée dans `master` : la colonne « Sur `suite` » décrit donc maintenant `master`. Le point 1 y est corrigé, avec ses tests (`test/transferQueue.test.ts`) ; les points « Ouvert » le restent. L'état à jour est dans le [README](../README.md).
 
 Aucun code n'a été modifié pendant cet audit.
 

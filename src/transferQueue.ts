@@ -289,6 +289,10 @@ export class TransferQueue {
         this.doneListeners.forEach((listener) => listener(entry));
       }
     } catch (e: any) {
+      // Session perdue : ce client ne sert plus. L'app ne le retire
+      // (setClient) qu'au rendu suivant ; d'ici là, les autres envois de la
+      // file échoueraient tous avec lui.
+      if (e?.sessionExpired && this.client === client) this.client = null;
       // Envoi retiré entre-temps (annulé, déconnexion) : plus rien à faire.
       if (this.find(entry.id)) {
         if (e?.cancelled || e?.sessionExpired) {

@@ -4,7 +4,7 @@
 // annulations.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { AgooError, type AgooApi, type UploadOptions } from '../src/agoo.ts';
+import { AgooClient, AgooError, type AgooApi, type UploadOptions } from '../src/agoo.ts';
 import {
   accountKey,
   DEMO_ACCOUNT,
@@ -130,6 +130,10 @@ function add(queue: TransferQueue, name: string, folder = 'Documents', override 
     pickedUri: `file:///cache/DocumentPicker/${name}`,
     override,
   });
+}
+
+function states(queue: TransferQueue): string[] {
+  return queue.getSnapshot().entries.map((e) => e.state);
 }
 
 function lastSaved(store: ReturnType<typeof memoryStore>): UploadEntry[] {
@@ -331,6 +335,101 @@ describe("file d'envois", () => {
     queue.setClient(null, null);
     await server.fail(new AgooError('Session expirée', { sessionExpired: true }), 0);
     assert.equal(queue.getSnapshot().entries[0].state, 'queued');
+  });
+
+  // Ordre réel dans l'app : l'erreur arrive d'abord, le client n'est retiré
+  // qu'au rendu suivant. La file ne doit pas repartir avec lui entre-temps.
+  it('session expirée avant le retrait du client : la file attend, puis reprend', async () => {
+    const { queue } = setup();
+    const server = fakeClient();
+    queue.setClient(server.client, ACCOUNT);
+    add(queue, 'a.pdf');
+    add(queue, 'b.pdf');
+    await tick();
+    await server.fail(new AgooError('Session expirée', { sessionExpired: true }));
+    assert.deepEqual(states(queue), ['queued', 'queued']);
+    // Aucun envoi relancé, même pour un fichier ajouté à ce moment-là.
+    add(queue, 'c.pdf');
+    await tick();
+    assert.equal(server.calls.length, 1);
+
+    queue.setClient(null, null);
+    const relogged = fakeClient();
+    queue.setClient(relogged.client, ACCOUNT);
+    for (let i = 0; i < 3; i++) {
+      await tick();
+      await relogged.finish();
+    }
+    assert.deepEqual(
+      relogged.calls.map((c) => c.remotePath),
+      ['Documents/a.pdf', 'Documents/b.pdf', 'Documents/c.pdf']
+    );
+    assert.deepEqual(states(queue), []);
+  });
+
+  it('session expirée pendant un envoi annulé : le suivant attend aussi', async () => {
+    const { queue } = setup();
+    // Client qui ne réagit pas à l'annulation : son erreur arrive après. Un
+    // second envoi, en trop, resterait en cours.
+    const d = deferred();
+    let uploads = 0;
+    const client = {
+      uploadFile: () => {
+        uploads += 1;
+        return uploads === 1 ? d.promise : new Promise<void>(() => {});
+      },
+    } as unknown as AgooApi;
+    queue.setClient(client, ACCOUNT);
+    const first = add(queue, 'a.pdf');
+    add(queue, 'b.pdf');
+    await tick();
+    queue.remove(first.id);
+    d.reject(new AgooError('Session expirée', { sessionExpired: true }));
+    await tick();
+    assert.deepEqual(states(queue), ['queued']);
+    assert.equal(uploads, 1);
+  });
+
+  it('session expirée d’un ancien client : le nouveau n’est pas arrêté', async () => {
+    const { queue } = setup();
+    const d = deferred();
+    const old = { uploadFile: () => d.promise } as unknown as AgooApi;
+    queue.setClient(old, ACCOUNT);
+    add(queue, 'a.pdf');
+    await tick();
+    const relogged = fakeClient();
+    queue.setClient(relogged.client, ACCOUNT);
+    d.reject(new AgooError('Session expirée', { sessionExpired: true }));
+    await tick();
+    assert.deepEqual(states(queue), ['running']);
+    assert.equal(relogged.calls.length, 1);
+  });
+
+  it('session expirée avec le vrai client : aucun envoi de la file n’échoue', async () => {
+    const { queue } = setup();
+    const expired: string[] = [];
+    const client = new AgooClient(
+      { baseUrl: 'https://agoo.example.com', user: 'alice', login: 'alice', password: 'secret' },
+      {
+        // Chaque morceau reçoit 401 : la session expire au premier envoi.
+        transfer: {
+          fileSize: async () => 100,
+          upload: async () => ({ status: 401 }),
+          download: async () => ({ status: 200 }),
+        },
+        fetch: async (url) =>
+          url.endsWith('/api/login')
+            ? new Response('jeton', { status: 200 })
+            : new Response('', { status: 201 }), // création TUS
+        onSessionExpired: (message) => expired.push(message),
+      }
+    );
+    await client.login();
+    queue.setClient(client, ACCOUNT);
+    ['a.pdf', 'b.pdf', 'c.pdf'].forEach((name) => add(queue, name));
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(expired.length, 1);
+    assert.deepEqual(states(queue), ['queued', 'queued', 'queued']);
   });
 
   it('annuler un envoi en cours l’arrête, le retire et supprime la copie locale', async () => {
