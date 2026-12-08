@@ -132,9 +132,11 @@ Actif uniquement si **« Verrouiller avec l'empreinte ou le visage »** est coch
 
 L'écran verrouillé recouvre l'app sans la fermer : le dossier ouvert est conservé, et les envois ou l'action en cours sur plusieurs fichiers continuent. Les menus et les questions ouverts se ferment (une question vaut alors « Annuler »), et la feuille de partage d'un téléchargement terminé attend le déverrouillage. L'écran verrouillé propose aussi « Se déconnecter » ; comme n'importe qui peut toucher cet écran, une question dit d'abord ce qui sera perdu (identifiants, nombre d'envois en attente). Même question pour « Utiliser un autre compte », à l'ouverture. Quand l'app passe en arrière-plan, son contenu est masqué pour l'aperçu du sélecteur d'apps.
 
+**Captures d'écran bloquées** tant que le verrouillage est activé (`src/screenCapture.ts`, avec `expo-screen-capture`) : aucune capture ni enregistrement de l'écran n'est possible, du démarrage d'un compte verrouillé à sa déconnexion, ni en démo ni sans verrouillage. Sur Android (`FLAG_SECURE`), l'aperçu dans les apps récentes est donc vide à coup sûr ; sur iOS, celui du sélecteur d'apps est flouté, et le cache « agOO » reste là pour les versions où cette protection manque. Pour faire les captures des fiches des stores, désactiver le verrouillage. L'app bloque les captures sans les écouter : l'autorisation de lire les photos que le module demande sur Android 13 est retirée (`blockedPermissions`).
+
 Délais : `src/lockPolicy.ts` (testés dans `test/lock.test.ts`). Déverrouillage : relecture des identifiants protégés (`verifyBiometricUnlock()`, `src/credentials.ts`, testé), sans dépendance supplémentaire.
 
-Limites : le masquage dans le sélecteur d'apps est fait au mieux (sur Android, la capture peut être prise avant le masquage ; seul `FLAG_SECURE`, qui bloque aussi les captures d'écran, le garantit).
+Limites : sans verrouillage, le masquage dans le sélecteur d'apps n'existe pas ; avec, il est garanti sur Android et fait au mieux sur iOS. Le blocage des captures n'a jamais été essayé sur un téléphone.
 
 ## Espace de stockage
 
@@ -329,11 +331,11 @@ Audit de sécurité du 2026-12-07 : [docs/audit-securite-2026-12-07.md](docs/aud
 - Pas de sauvegarde Android des données de l'app (`allowBackup: false`) : ni fichiers en attente d'envoi, ni file d'envois.
 - Messages d'erreur sans URL ni texte d'erreur système (chemins, détails techniques) : seuls les messages rédigés pour l'utilisateur sont affichés ou enregistrés.
 - Verrouillage activé : la notification de transfert Android n'affiche pas le nom des fichiers, et rien ne s'ouvre par-dessus l'écran verrouillé (questions, feuille de partage). Quitter cet écran sans déverrouiller (« Se déconnecter », « Utiliser un autre compte ») demande confirmation.
-- Verrouillage automatique (arrière-plan, inactivité) et contenu masqué dans le sélecteur d'apps quand le verrouillage est activé (voir [Verrouillage](#verrouillage)).
+- Verrouillage automatique (arrière-plan, inactivité) et contenu masqué dans le sélecteur d'apps quand le verrouillage est activé ; captures et enregistrements de l'écran alors bloqués (voir [Verrouillage](#verrouillage)).
 - Une suppression ne vise jamais la racine de l'espace ; celle de plusieurs fichiers revérifie avant chaque requête qu'il s'agit bien d'un fichier du dossier.
 - Les noms de fichiers reçus du serveur sont assainis : un téléchargement ne peut pas écrire en dehors de son dossier dans le cache.
 - Fichiers locaux nettoyés : un fichier en attente d'envoi (dossier `agoo-uploads`) est supprimé dès qu'il est envoyé, que son envoi est annulé, ou à la déconnexion ; les téléchargements (dossier `agoo-downloads` du cache) sont effacés avant le téléchargement suivant, à la déconnexion et au démarrage (aussitôt copiés, pour ceux qu'on enregistre dans un dossier du téléphone).
-- Permissions Android réduites au nécessaire : Internet, biométrie, et pour les transferts le service de premier plan et la notification ; message Face ID en français.
+- Permissions Android réduites au nécessaire : Internet, biométrie, et pour les transferts le service de premier plan et la notification ; message Face ID en français. `expo-screen-capture` ajoute la détection des captures (Android 14+), que l'app n'utilise pas mais sans laquelle le module ne démarre pas ; sa lecture des photos est retirée.
 
 ## État du projet
 
@@ -344,7 +346,7 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 - [x] Audit de sécurité du client et du stockage des identifiants ([2026-12-07](docs/audit-securite-2026-12-07.md)) : 8 problèmes corrigés.
 - [ ] Éviter de conserver le mot de passe dans SecureStore : demande un jeton de rafraîchissement côté serveur (File Browser n'en a pas), **décision du propriétaire du dépôt**.
 - [ ] Épinglage de certificat (certificate pinning) pour se prémunir des attaques de type man-in-the-middle : **décision du propriétaire du dépôt** (risque de blocage au renouvellement du certificat, voir l'audit).
-- [ ] Bloquer les captures d'écran quand le verrouillage est activé (`FLAG_SECURE`, seul masquage garanti dans le sélecteur d'apps Android) : **décision du propriétaire du dépôt**.
+- [x] Bloquer les captures d'écran quand le verrouillage est activé (`FLAG_SECURE`, seul masquage garanti dans le sélecteur d'apps Android).
 - [ ] Exclure de la sauvegarde iCloud les fichiers en attente d'envoi (iOS, demande du code natif).
 - [ ] Transferts natifs (envois, téléchargements) : ne pas suivre une redirection vers un autre serveur (expo-file-system n'a pas d'option).
 - [x] Nettoyage des fichiers téléchargés dans le cache (au téléchargement suivant, à la déconnexion et au démarrage).

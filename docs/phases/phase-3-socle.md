@@ -227,7 +227,7 @@ Prises par Sisiphus-o0 avant le lancement. Elles ne sont donc plus « réservée
   - **Tests d'écran** : `faux-fichiers.ts` étendu (`fromSavable`, `resumeAsync`, coupure simulée). Une coupure pendant « Télécharger
     et partager » puis pendant « Enregistrer » plusieurs fichiers : le bandeau le dit, et le fichier final est complet.
 
-- [ ] **Lot 4 — Bloquer les captures d'écran quand le verrouillage est activé**
+- [x] **Lot 4 — Bloquer les captures d'écran quand le verrouillage est activé**
   - `timeout 300 npx expo install expo-screen-capture`. Lire le manifeste Android du paquet
     (`node_modules/expo-screen-capture/android/src/main/AndroidManifest.xml`) : si `READ_MEDIA_IMAGES` y est, l'ajouter à
     `blockedPermissions` (`app.json`). On n'écoute pas les captures, on les bloque.
@@ -387,6 +387,23 @@ Quand tu pourras, avec l'APK de la CI (onglet **Actions › APK Android**) et Ex
   `rawUrl` retiré).
 - **Jamais essayé sur un téléphone** : la reprise native n'est qu'imitée par les tests. 18 tests Node et 3 tests d'écran de plus (474 et
   278).
+
+**Lot 4** (15:44 – 15:50) ✅
+- `expo-screen-capture` 58.0.6 (`npx expo install`). Son manifeste Android demande `READ_EXTERNAL_STORAGE` (déjà retirée),
+  `READ_MEDIA_IMAGES` (Android 13) et `DETECT_SCREEN_CAPTURE` (Android 14+). `READ_MEDIA_IMAGES` rejoint `blockedPermissions` ; vérifié
+  dans un `expo prebuild` fait dans le dossier temporaire (`tools:node="remove"`). **`DETECT_SCREEN_CAPTURE` est gardée** : le module
+  appelle `registerScreenCaptureCallback` au démarrage sans vérifier l'autorisation, ce qui lèverait une `SecurityException` sur Android
+  14+ si elle manquait. C'est une autorisation « normale », accordée à l'installation, sans question à l'utilisateur.
+- `src/screenCapture.ts`, appelé à côté de `setTransferNotificationDiscreet` dans `App.tsx`. Erreurs ignorées, levées tout de suite ou
+  rendues par la promesse.
+- Tests d'écran : bloquées au démarrage d'un compte verrouillé (clé `agoo-lock`), autorisées après la déconnexion, jamais sans
+  verrouillage ni en démo, activées par l'interrupteur à la connexion, inchangées quand la session se verrouille, l'app continue si le
+  module refuse. iOS (protection du sélecteur d'apps) et « le natif seulement à un changement » : sur le module seul, dans un registre à
+  part. Changer `Platform.OS` pour toute l'app ferait passer les feuilles d'actions au comportement iOS, que Jest ne joue pas.
+- README : « Verrouillage », « Sécurité » (dont les permissions), case cochée dans « État du projet ».
+- Sous-agent `/simplify` : les accès aux faux du module deviennent des constantes. Il a aussi relevé que `Platform.OS` restait sur
+  iOS après le test iOS : rendu dans un `finally`.
+- **Jamais essayé sur un téléphone.** 9 tests d'écran de plus (287).
 
 ## Bilan
 

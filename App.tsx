@@ -22,6 +22,7 @@ import {
 } from './src/storage';
 import { cancelledUploads } from './src/texts';
 import { fontAssets, fonts, makeStyles, useTheme } from './src/theme';
+import { setScreenCaptureBlocked } from './src/screenCapture';
 import { setTransferNotificationDiscreet } from './src/transferNotification';
 import { accountKey, DEMO_ACCOUNT, useUploadQueue } from './src/uploads';
 
@@ -80,9 +81,10 @@ export default function App() {
   );
 
   // Verrouillage activé : la notification de transfert (Android) ne
-  // montre plus le nom des fichiers.
+  // montre plus le nom des fichiers, et les captures d'écran sont bloquées.
   useEffect(() => {
     setTransferNotificationDiscreet(lockEnabled);
+    setScreenCaptureBlocked(lockEnabled);
   }, [lockEnabled]);
 
   // Fond de la fenêtre native (visible pendant les transitions et derrière
