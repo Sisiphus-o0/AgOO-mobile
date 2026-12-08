@@ -123,6 +123,21 @@ function answer(method: string, path: string, init: RequestInit): Reply | null {
     server.folders[parent] = siblings.filter((i) => i.path !== `/${target}`);
     return { status: 200 };
   }
+  // Nouveau dossier : POST sur son chemin, barre finale.
+  if (method === 'POST' && resource[2] === '/') {
+    if (found) return { status: 409 };
+    server.folders[parent] = [...siblings, remoteFolder(target)];
+    server.folders[target] = [];
+    return { status: 200 };
+  }
+  // Renommage : la destination est le nouveau chemin.
+  const rename = /\?action=rename&destination=\/([^&]*)&override=false&rename=false$/.exec(path);
+  if (method === 'PATCH' && rename && found) {
+    const destination = decodeURIComponent(rename[1]);
+    if (siblings.some((i) => i.path === `/${destination}`)) return { status: 409 };
+    Object.assign(found, { path: `/${destination}`, name: destination.split('/').pop() });
+    return { status: 200 };
+  }
   return null;
 }
 

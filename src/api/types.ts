@@ -142,6 +142,10 @@ export interface AgooApi {
   deleteFile(path: string): Promise<void>;
   requestUnarchive(path: string): Promise<void>;
   moveFile(sourcePath: string, destinationFolder: string): Promise<void>;
+  // Nouveau dossier dans `parent`, et nouveau nom d'un fichier disponible :
+  // refusés (AgooError) si le nom ne va pas ou est pris.
+  createFolder(parent: string, name: string): Promise<void>;
+  renameFile(path: string, newName: string): Promise<void>;
   // Lance une synchronisation et rend son identifiant, pour syncStatus.
   synchronize(): Promise<string>;
   syncStatus(jobId: string): Promise<SyncStatus>;

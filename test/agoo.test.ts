@@ -17,6 +17,7 @@ import {
   NETWORK_MESSAGE,
   REDIRECT_REFUSED_MESSAGE,
   RELOGIN_FAILED_MESSAGE,
+  RENAME_REFUSED_MESSAGE,
   safeLocalFileName,
   SAME_FOLDER_MESSAGE,
   SESSION_EXPIRED_MESSAGE,
@@ -1703,6 +1704,259 @@ describe('déplacement (point 11)', () => {
     ]) {
       assert.equal(isInFolder(file, folder), false, `${file} pas dans ${folder}`);
     }
+  });
+});
+
+describe('création d’un dossier et renommage (phase 3)', () => {
+  const FILE = { name: 'a b.txt', isDir: false, size: 3, isOffline: false, unarchiveAsked: false };
+  // Le serveur : `stats` répond aux lectures (chemin -> réponse, 404 par
+  // défaut), `change` aux requêtes qui modifient (POST, PATCH).
+  function namingSetup(stats: Record<string, () => Reply> = {}, change: Handler = () => text('')) {
+    return setup(
+      withLogin((call, i) => {
+        if (call.method !== 'GET') return change(call, i);
+        const path = decodeURIComponent(call.url.replace(`${ROOT}/api/resources/`, ''));
+        return (stats[path] ?? (() => text('', 404)))();
+      })
+    );
+  }
+  const requests = (calls: Call[]) =>
+    calls.slice(1).map((c) => [c.method, c.url.replace(ROOT, '')]);
+
+  describe('créer un dossier', () => {
+    it('vérifie que le nom est libre, puis POST sur le chemin, barre finale, sans corps', async () => {
+      const { client, calls } = namingSetup();
+      await client.login();
+      await client.createFolder('/Docs//2026/', 'Factures été');
+      assert.deepEqual(requests(calls), [
+        ['GET', '/api/resources/Docs/2026/Factures%20%C3%A9t%C3%A9'],
+        ['POST', '/api/resources/Docs/2026/Factures%20%C3%A9t%C3%A9/'],
+      ]);
+      assert.equal(calls.at(-1)!.body, undefined);
+      assert.equal(calls.at(-1)!.headers['X-Auth'], 'T1');
+    });
+
+    it('à la racine, et avec un nom entouré d’espaces', async () => {
+      const { client, calls } = namingSetup();
+      await client.login();
+      await client.createFolder('', '  Nouveau  ');
+      await client.createFolder('/', 'Autre');
+      assert.deepEqual(
+        calls.filter((c) => c.method === 'POST' && !c.url.endsWith('/api/login')).map((c) => c.url),
+        [`${ROOT}/api/resources/Nouveau/`, `${ROOT}/api/resources/Autre/`]
+      );
+    });
+
+    for (const [name, why] of [
+      ['', 'vide'],
+      ['   ', 'que des espaces'],
+      ['..', '« .. »'],
+      ['.', '« . »'],
+      ['a/b', '« / »'],
+      ['a\\b', '« \\ »'],
+      ['x'.repeat(256), 'plus de 255 octets'],
+    ]) {
+      it(`nom ${why} : refusé, aucune requête`, async () => {
+        const { client, calls } = namingSetup();
+        await client.login();
+        await assert.rejects(client.createFolder('Docs', name), AgooError);
+        assert.equal(calls.length, 1); // la connexion seule
+      });
+    }
+
+    it('dossier parent forgé (« .. ») : refusé, aucune requête', async () => {
+      const { client, calls } = namingSetup();
+      await client.login();
+      await assert.rejects(client.createFolder('Docs/..', 'x'), AgooError);
+      assert.equal(calls.length, 1);
+    });
+
+    for (const isDir of [false, true]) {
+      it(`nom pris par un ${isDir ? 'dossier' : 'fichier'} : refusé, rien n’est créé`, async () => {
+        const { client, calls } = namingSetup({
+          'Docs/x': () => json({ ...FILE, name: 'x', isDir }),
+        });
+        await client.login();
+        await assert.rejects(
+          client.createFolder('Docs', 'x'),
+          (e) => e instanceof AgooError && e.message === NAME_TAKEN_MESSAGE
+        );
+        assert.deepEqual(requests(calls), [['GET', '/api/resources/Docs/x']]);
+      });
+    }
+
+    it('409 du serveur : le nom est pris', async () => {
+      const { client } = namingSetup({}, () => text('', 409));
+      await client.login();
+      await assert.rejects(
+        client.createFolder('Docs', 'x'),
+        (e) => e instanceof AgooError && e.message === NAME_TAKEN_MESSAGE && e.status === 409
+      );
+    });
+
+    it('nom impossible à vérifier : rien n’est créé', async () => {
+      for (const reply of [() => text('', 500), () => text('<html>'), networkDown]) {
+        const { client, calls } = namingSetup({ 'Docs/x': reply });
+        await client.login();
+        await assert.rejects(client.createFolder('Docs', 'x'), AgooError);
+        assert.ok(calls.every((c) => c.method !== 'POST' || c.url.endsWith('/api/login')));
+      }
+    });
+
+    it('réseau coupé pendant la création : erreur réseau', async () => {
+      const { client } = namingSetup({}, networkDown);
+      await client.login();
+      await assert.rejects(
+        client.createFolder('Docs', 'x'),
+        (e) => e instanceof AgooError && e.network === true && e.message === NETWORK_MESSAGE
+      );
+    });
+
+    it('session perdue : rien n’est créé', async () => {
+      const { client, calls } = setup(withLogin(() => text('', 401)));
+      await client.login();
+      await assert.rejects(client.createFolder('Docs', 'x'), isSessionExpiredError);
+      assert.ok(calls.every((c) => c.method !== 'POST' || c.url.endsWith('/api/login')));
+    });
+  });
+
+  describe('renommer un fichier', () => {
+    const SOURCE = 'Docs/a b.txt';
+    const online = { [SOURCE]: () => json(FILE) };
+
+    it('vérifie la cible, puis la source, puis PATCH action=rename', async () => {
+      const { client, calls } = namingSetup(online);
+      await client.login();
+      await client.renameFile('/Docs/a b.txt', ' c d.txt ');
+      assert.deepEqual(requests(calls), [
+        ['GET', '/api/resources/Docs/c%20d.txt'],
+        ['GET', '/api/resources/Docs/a%20b.txt'],
+        [
+          'PATCH',
+          '/api/resources/Docs/a%20b.txt?action=rename&destination=/Docs/c%20d.txt&override=false&rename=false',
+        ],
+      ]);
+    });
+
+    it('à la racine', async () => {
+      const { client, calls } = namingSetup({ 'a.txt': () => json({ ...FILE, name: 'a.txt' }) });
+      await client.login();
+      await client.renameFile('a.txt', 'b.txt');
+      assert.equal(
+        calls.at(-1)!.url,
+        `${ROOT}/api/resources/a.txt?action=rename&destination=/b.txt&override=false&rename=false`
+      );
+    });
+
+    for (const [path, name, why] of [
+      ['', 'b.txt', 'la racine'],
+      ['/', 'b.txt', 'la racine (/)'],
+      ['//', 'b.txt', 'la racine (//)'],
+      ['/Docs/a b.txt', 'a b.txt', 'le même nom'],
+      ['/Docs/a b.txt', '  a b.txt ', 'le même nom, entouré d’espaces'],
+      ['/Docs/a b.txt', '', 'un nom vide'],
+      ['/Docs/a b.txt', '..', '« .. »'],
+      ['/Docs/a b.txt', 'x/y', '« / »'],
+      ['/Docs/a b.txt', 'é'.repeat(128), 'plus de 255 octets'],
+      ['/Docs/../a.txt', 'b.txt', 'un chemin forgé'],
+    ]) {
+      it(`${why} : refusé, aucune requête`, async () => {
+        const { client, calls } = namingSetup(online);
+        await client.login();
+        await assert.rejects(client.renameFile(path, name), AgooError);
+        assert.equal(calls.length, 1);
+      });
+    }
+
+    it('nom pris dans le dossier : refusé, rien n’est renommé', async () => {
+      const { client, calls } = namingSetup({ ...online, 'Docs/c.txt': () => json(FILE) });
+      await client.login();
+      await assert.rejects(
+        client.renameFile(SOURCE, 'c.txt'),
+        (e) => e instanceof AgooError && e.message === NAME_TAKEN_MESSAGE
+      );
+      assert.ok(calls.every((c) => c.method !== 'PATCH'));
+    });
+
+    for (const [why, item] of [
+      ['un dossier', { ...FILE, isDir: true }],
+      ['un fichier archivé', { ...FILE, isOffline: true }],
+      ['un rappel en cours', { ...FILE, isOffline: true, unarchiveAsked: true }],
+      ['un rappel en cours (drapeau seul)', { ...FILE, unarchiveAsked: true }],
+    ] as const) {
+      it(`${why} : refusé juste avant la requête, rien n’est renommé`, async () => {
+        const { client, calls } = namingSetup({ [SOURCE]: () => json(item) });
+        await client.login();
+        await assert.rejects(
+          client.renameFile(SOURCE, 'c.txt'),
+          (e) => e instanceof AgooError && e.message === RENAME_REFUSED_MESSAGE
+        );
+        assert.ok(calls.every((c) => c.method !== 'PATCH'));
+      });
+    }
+
+    it('source disparue (404) : rien n’est renommé', async () => {
+      const { client, calls } = namingSetup();
+      await client.login();
+      await assert.rejects(
+        client.renameFile(SOURCE, 'c.txt'),
+        (e) => e instanceof AgooError && e.status === 404
+      );
+      assert.ok(calls.every((c) => c.method !== 'PATCH'));
+    });
+
+    it('dans le doute (erreur, réponse illisible ou incomplète) : rien n’est renommé', async () => {
+      for (const reply of [
+        () => text('', 500),
+        () => text('', 403),
+        () => text('<html>'),
+        () => json({ name: 'a b.txt' }),
+        () => json(null),
+        networkDown,
+      ]) {
+        const { client, calls } = namingSetup({ [SOURCE]: reply });
+        await client.login();
+        await assert.rejects(client.renameFile(SOURCE, 'c.txt'), AgooError);
+        assert.ok(calls.every((c) => c.method !== 'PATCH'));
+      }
+    });
+
+    it('409 du serveur : le nom est pris', async () => {
+      const { client } = namingSetup(online, () => text('', 409));
+      await client.login();
+      await assert.rejects(
+        client.renameFile(SOURCE, 'c.txt'),
+        (e) => e instanceof AgooError && e.message === NAME_TAKEN_MESSAGE
+      );
+    });
+
+    it('réseau coupé pendant le renommage : erreur réseau', async () => {
+      const { client } = namingSetup(online, networkDown);
+      await client.login();
+      await assert.rejects(
+        client.renameFile(SOURCE, 'c.txt'),
+        (e) => e instanceof AgooError && e.network === true
+      );
+    });
+
+    it('session perdue : rien n’est renommé', async () => {
+      const { client, calls } = setup(withLogin(() => text('', 401)));
+      await client.login();
+      await assert.rejects(client.renameFile(SOURCE, 'c.txt'), isSessionExpiredError);
+      assert.ok(calls.every((c) => c.method !== 'PATCH'));
+    });
+
+    it('déconnexion pendant la vérification : rien n’est renommé', async () => {
+      const { client, calls } = setup(
+        withLogin(() => {
+          client.logout();
+          return text('', 404);
+        })
+      );
+      await client.login();
+      await assert.rejects(client.renameFile(SOURCE, 'c.txt'), isSessionExpiredError);
+      assert.equal(calls.length, 2); // connexion et vérification de la cible
+    });
   });
 });
 

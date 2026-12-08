@@ -7,6 +7,7 @@ import FileList from '../browser/FileList';
 import FileSheet from '../browser/FileSheet';
 import FolderTools from '../browser/FolderTools';
 import MenuSheets, { logoutLabel, type Account } from '../browser/MenuSheets';
+import NameSheet from '../browser/NameSheet';
 import SelectionBar from '../browser/SelectionBar';
 import SendButton, { SEND_BUTTON_HEIGHT } from '../browser/SendButton';
 import { busyDownload, describeDownload, downloadTitle } from '../browser/transferTexts';
@@ -16,6 +17,7 @@ import { useCacheRoom } from '../browser/useCacheRoom';
 import { useFilePicker } from '../browser/useFilePicker';
 import { useFolder } from '../browser/useFolder';
 import { useFolderView } from '../browser/useFolderView';
+import { canRename, useNaming } from '../browser/useNaming';
 import { useSelection } from '../browser/useSelection';
 import { useSelectionActions } from '../browser/useSelectionActions';
 import { useUsage } from '../browser/useUsage';
@@ -222,6 +224,17 @@ export default function BrowserScreen({
     );
   }
 
+  const naming = useNaming({
+    client,
+    sheets,
+    folder,
+    runFileAction,
+    refreshUsage,
+    onActivity: setActivity,
+    onDone: setDone,
+    onError: showError,
+  });
+
   function requestUnarchive(item: ResourceItem) {
     return runFileAction(
       item,
@@ -384,7 +397,9 @@ export default function BrowserScreen({
       <FileSheet
         sheetProps={sheetProps}
         item={sheetItem}
+        renamable={sheetItem !== null && canRename(sheetItem, uploads, download?.path)}
         onDownload={downloadItem}
+        onRename={naming.rename}
         onUnarchive={requestUnarchive}
         onMove={chooseDestination}
         onDelete={deleteItem}
@@ -398,6 +413,7 @@ export default function BrowserScreen({
         isDemo={isDemo}
         viewHint={describeView(view)}
         onSync={synchronize}
+        onNewFolder={naming.newFolder}
         onSelect={selection.start}
         onLogout={confirmLogout}
       />
@@ -427,6 +443,14 @@ export default function BrowserScreen({
           onConfirm={(destination) => moveItem(movingItem, destination)}
         />
       )}
+
+      <NameSheet
+        key={naming.opening}
+        sheetProps={sheetProps}
+        request={naming.request}
+        folderNames={folder.items.map((item) => item.name)}
+        onConfirm={naming.confirm}
+      />
 
       <QuestionSheet
         {...sheetProps('question')}

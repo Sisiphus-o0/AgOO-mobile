@@ -159,7 +159,7 @@ Prises par Sisiphus-o0 avant le lancement. Elles ne sont donc plus « réservée
       alors bloqué d'office, et les autres lots continuent sur le SDK 57.
   - Tests : rien de nouveau, les 665 passent sans être affaiblis.
 
-- [ ] **Lot 2 — Créer un dossier, renommer un fichier disponible**
+- [x] **Lot 2 — Créer un dossier, renommer un fichier disponible**
   - **Client** (`src/agoo.ts`, `AgooApi` dans `src/api/types.ts`, et `src/mockClient.ts` pour la démo) :
     - `createFolder(parent, name)` : `stat` du chemin d'abord. S'il existe, `NAME_TAKEN_MESSAGE` (`src/api/errors.ts`), sinon le
       `POST`. Un 409 du serveur veut dire la même chose ;
@@ -346,6 +346,23 @@ Quand tu pourras, avec l'APK de la CI (onglet **Actions › APK Android**) et Ex
 - R8 laissé désactivé : `expo-build-properties`, `android.enableMinifyInReleaseBuilds: false`. Vérifié dans un `expo prebuild` fait dans le
   dossier temporaire : `gradle.properties` le reprend. `expo install` a aussi ajouté le plugin `expo-status-bar` à `app.json`.
 - Bundles iOS et Android construits (`expo export`). 665 tests verts, aucun touché.
+- **CI du commit du lot (`10f12cf`) verte**, APK construit (38 Mo) : le code natif compile avec le SDK 58. Le lot 2 a commencé pendant
+  cette attente, en local, sans rien pousser avant le résultat.
+
+**Lot 2** (15:22 – 15:33) ✅
+- Le nom est vérifié par `src/newName.ts` (où `utf8Length` est rangé, `src/api/names.ts` le reprend), sous le champ comme dans le client.
+  Les requêtes sont dans `src/api/naming.ts`, appelé par `src/agoo.ts` (489 lignes) ; la feuille et son hook dans `src/browser/`
+  (`NameSheet.tsx`, `useNaming.ts`). `BrowserScreen.tsx` : 473 lignes.
+- Choix faits seul :
+  - les noms se comparent à la lettre près (« photos » n'est pas « Photos ») ;
+  - un seul message quand le serveur dit que la source n'est plus un fichier disponible (dossier, archivé ou rappel) ;
+  - « Renommer » et « Nouveau dossier » sont dits « Expérimental », comme « Déplacer » ;
+  - la touche du clavier ne fait que fermer le clavier : on confirme avec le bouton de la feuille, grisé tant que le nom ne va pas ;
+  - un fichier en cours de téléchargement : sa ligne est déjà occupée, son menu ne s'ouvre pas. `canRename` le vérifie quand même, par
+    chemin plutôt que par nom (`busyWith`), pour ne pas cacher « Renommer » à un homonyme d'un autre dossier.
+- La feuille d'actions sait maintenant griser une action, et remonte au-dessus du clavier (`KeyboardAvoidingView`). **À vérifier sur un
+  téléphone**, surtout sur Android, où les fenêtres de l'app vont d'un bord à l'autre.
+- 49 tests Node et 17 tests d'écran de plus (456 et 275).
 
 ## Bilan
 

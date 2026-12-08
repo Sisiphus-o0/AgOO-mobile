@@ -87,6 +87,10 @@ export const SAME_FOLDER_MESSAGE = 'Le fichier est déjà dans ce dossier.';
 export const NAME_TAKEN_MESSAGE =
   'Un élément du même nom existe déjà dans le dossier de destination.';
 
+// Renommage refusé (voir renameFile).
+export const RENAME_REFUSED_MESSAGE =
+  'Seul un fichier disponible peut être renommé : ni un dossier, ni un fichier archivé ou en cours de rappel.';
+
 // Message d'une réponse HTTP d'erreur. Le code reste affiché : il aide à
 // comprendre le problème sans rien révéler.
 export function httpErrorMessage(status: number, isLogin = false): string {

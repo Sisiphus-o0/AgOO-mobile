@@ -1,4 +1,5 @@
 // Chemins sur le serveur, noms de fichiers, tailles.
+import { utf8Length } from '../newName.ts';
 import { AgooError } from './errors.ts';
 
 // Segments d'un chemin distant : les barres initiales, finales ou doubles
@@ -33,15 +34,6 @@ export function encodePath(path: string): string {
 // Longueur maximale (en octets UTF-8) d'un nom de fichier local : les
 // systèmes de fichiers mobiles limitent un nom à 255 octets.
 const MAX_FILE_NAME_BYTES = 200;
-
-function utf8Length(s: string): number {
-  let n = 0;
-  for (const ch of s) {
-    const cp = ch.codePointAt(0) ?? 0;
-    n += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
-  }
-  return n;
-}
 
 function truncateUtf8(s: string, maxBytes: number): string {
   let out = '';

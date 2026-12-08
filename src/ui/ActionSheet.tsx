@@ -1,6 +1,14 @@
 import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React, { useRef, type ReactNode } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fonts, makeStyles, radius, space, TOUCH, useTheme } from '../theme';
 import type { IconName } from './Button';
@@ -16,6 +24,8 @@ export type SheetAction = {
   hint?: string;
   // Choix actuel dans une liste d'options (coche à droite).
   selected?: boolean;
+  // Visible mais pas encore possible (nom à corriger...).
+  disabled?: boolean;
 };
 
 type Props = {
@@ -113,8 +123,10 @@ function Sheet({
   const insets = useSafeAreaInsets();
   const { colors, type } = useTheme();
   const styles = useStyles();
+  // Une feuille avec un champ (nom d'un dossier) remonte au-dessus du
+  // clavier.
   return (
-    <View style={styles.root}>
+    <KeyboardAvoidingView behavior="padding" style={styles.root}>
       <Pressable
         style={StyleSheet.absoluteFill}
         onPress={onClose}
@@ -151,11 +163,14 @@ function Sheet({
                 // d'icônes) serait lu avec lui.
                 accessibilityLabel={action.label}
                 accessibilityHint={action.hint}
-                accessibilityState={
-                  action.selected === undefined ? undefined : { selected: action.selected }
-                }
+                accessibilityState={{ selected: action.selected, disabled: action.disabled }}
+                disabled={action.disabled}
                 onPress={() => onChoose(action)}
-                style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
+                style={({ pressed }) => [
+                  styles.action,
+                  pressed && styles.actionPressed,
+                  action.disabled && styles.actionDisabled,
+                ]}
               >
                 <Ionicons
                   name={action.icon}
@@ -179,7 +194,7 @@ function Sheet({
           <Text style={styles.cancelLabel}>{cancelLabel}</Text>
         </Pressable>
       </View>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -229,6 +244,7 @@ const useStyles = makeStyles(({ colors }) => ({
     borderRadius: radius.field,
   },
   actionPressed: { backgroundColor: colors.pressed },
+  actionDisabled: { opacity: 0.4 },
   actionText: { flex: 1, paddingVertical: space.sm },
   actionLabel: { fontFamily: fonts.medium, fontSize: 16, lineHeight: 22 },
   cancel: {

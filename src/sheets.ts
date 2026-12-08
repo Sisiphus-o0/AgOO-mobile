@@ -9,7 +9,7 @@
 import type { IconName } from './ui/Button';
 
 export type SheetName =
-  'file' | 'menu' | 'view' | 'appearance' | 'uploads' | 'upload' | 'move' | 'question';
+  'file' | 'menu' | 'view' | 'appearance' | 'uploads' | 'upload' | 'move' | 'name' | 'question';
 
 export type Question = {
   title: string;

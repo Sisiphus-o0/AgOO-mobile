@@ -34,6 +34,7 @@ import {
   wakeFailedMessage,
 } from './api/errors.ts';
 import { encodePath, isInFolder, pathSegments } from './api/names.ts';
+import { createFolder, renameFile } from './api/naming.ts';
 import { fetchSameOrigin } from './api/redirects.ts';
 import { readSyncStatus, startSync } from './api/sync.ts';
 import {
@@ -452,6 +453,22 @@ export class AgooClient implements AgooApi {
     const qs = `action=copy&override=true&rename=true&destination=/${encodePath(destinationPath)}`;
     if (await this.stat(destinationPath)) throw new AgooError(NAME_TAKEN_MESSAGE);
     await this.request('PATCH', `api/resources/${source}?${qs}`);
+  }
+
+  // Création d'un dossier et renommage d'un fichier, EXPÉRIMENTAUX : voir
+  // src/api/naming.ts.
+  async createFolder(parent: string, name: string): Promise<void> {
+    this.ensureAuth();
+    await createFolder(this.namingDeps(), parent, name);
+  }
+
+  async renameFile(path: string, newName: string): Promise<void> {
+    this.ensureAuth();
+    await renameFile(this.namingDeps(), path, newName);
+  }
+
+  private namingDeps() {
+    return { request: this.request, stat: (path: string) => this.stat(path) };
   }
 
   // Envoi par morceaux, avec reprise : voir src/api/upload.ts.

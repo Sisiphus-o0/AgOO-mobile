@@ -11,7 +11,10 @@ type Props = Pick<SheetControls, 'sheetProps'> & {
   // Gardé après la fermeture, pour que le contenu ne disparaisse pas pendant
   // l'animation.
   item: ResourceItem | null;
+  // « Renommer » proposé (voir canRename).
+  renamable: boolean;
   onDownload: FileAction;
+  onRename: FileAction;
   onUnarchive: FileAction;
   onMove: FileAction;
   onDelete: FileAction;
@@ -19,7 +22,8 @@ type Props = Pick<SheetControls, 'sheetProps'> & {
 
 // Menu d'un fichier.
 export default function FileSheet(props: Props) {
-  const { sheetProps, item, onDownload, onUnarchive, onMove, onDelete } = props;
+  const { sheetProps, item, renamable, onDownload, onRename, onUnarchive, onMove, onDelete } =
+    props;
 
   function actionsFor(file: ResourceItem): SheetAction[] {
     const state = fileState(file);
@@ -30,6 +34,14 @@ export default function FileSheet(props: Props) {
         icon: 'share-outline',
         onPress: () => onDownload(file),
       });
+      if (renamable) {
+        actions.push({
+          label: 'Renommer',
+          icon: 'create-outline',
+          hint: 'Expérimental.',
+          onPress: () => onRename(file),
+        });
+      }
     } else if (state === 'archived') {
       actions.push({
         label: "Rappeler depuis l'archive",

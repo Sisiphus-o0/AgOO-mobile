@@ -7,6 +7,7 @@ import {
   isInFolder,
   NAME_TAKEN_MESSAGE,
   pathSegments,
+  RENAME_REFUSED_MESSAGE,
   SAME_FOLDER_MESSAGE,
   type AgooApi,
   type DownloadOptions,
@@ -17,6 +18,7 @@ import {
   type Usage,
 } from './agoo';
 import { prepareDownload } from './files';
+import { checkNewName } from './newName';
 
 type MockNode = {
   name: string;
@@ -160,6 +162,33 @@ export class MockAgooClient implements AgooApi {
 
     srcSiblings.splice(idx, 1);
     destSiblings.push(node);
+  }
+
+  // Mêmes refus que le vrai client.
+  async createFolder(parent: string, name: string): Promise<void> {
+    const check = checkNewName(name);
+    if (!check.ok) throw new AgooError(check.problem);
+    await delay(300);
+    const siblings = this.findChildren(pathSegments(parent));
+    if (!siblings) throw new AgooError(`Dossier introuvable : ${parent}`, { status: 404 });
+    if (siblings.some((n) => n.name === check.name)) throw new AgooError(NAME_TAKEN_MESSAGE);
+    siblings.push(folder(check.name, []));
+  }
+
+  async renameFile(path: string, newName: string): Promise<void> {
+    const segments = pathSegments(path);
+    const oldName = segments.pop();
+    const check = checkNewName(newName, [], oldName);
+    if (!check.ok) throw new AgooError(check.problem);
+    await delay(300);
+    const siblings = this.findChildren(segments);
+    const node = siblings?.find((n) => n.name === oldName);
+    if (!siblings || !node) throw new AgooError(`Fichier introuvable : ${path}`, { status: 404 });
+    if (siblings.some((n) => n.name === check.name)) throw new AgooError(NAME_TAKEN_MESSAGE);
+    if (node.isDir || node.isOffline || node.unarchiveAsked) {
+      throw new AgooError(RENAME_REFUSED_MESSAGE);
+    }
+    node.name = check.name;
   }
 
   async synchronize(): Promise<string> {
