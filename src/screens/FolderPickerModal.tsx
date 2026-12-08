@@ -134,7 +134,7 @@ function FolderPicker({
         contentContainerStyle={styles.listContent}
         ItemSeparatorComponent={RowSeparator}
         ListEmptyComponent={
-          error ? null : loading ? (
+          error ? undefined : loading ? (
             <ActivityIndicator style={styles.loader} color={colors.petrol} />
           ) : (
             <EmptyState

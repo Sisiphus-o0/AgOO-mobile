@@ -48,6 +48,15 @@
             "backgroundColor": "#121212"
           }
         }
+      ],
+      "expo-status-bar",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableMinifyInReleaseBuilds": false
+          }
+        }
       ]
     ]
   }

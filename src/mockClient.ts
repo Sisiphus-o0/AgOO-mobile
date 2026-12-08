@@ -246,7 +246,7 @@ export class MockAgooClient implements AgooApi {
     // Même dossier et même assainissement du nom que le vrai client.
     const destination = prepareDownload(fileName);
     destination.create({ overwrite: true });
-    destination.write(
+    destination.writeSync(
       `Ceci est un fichier de démonstration.\n\n` +
         `Chemin distant simulé : ${path}\n\n` +
         `(Mode démo — aucun vrai serveur agOO n'est contacté.)\n`

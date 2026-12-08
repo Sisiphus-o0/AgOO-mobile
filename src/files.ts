@@ -87,9 +87,9 @@ function writeChunk(source: File, offset: number, length: number): File {
     input.offset = offset;
     let remaining = length;
     while (remaining > 0) {
-      const bytes = input.readBytes(Math.min(COPY_BLOCK_SIZE, remaining));
+      const bytes = input.readBytesSync(Math.min(COPY_BLOCK_SIZE, remaining));
       if (bytes.length === 0) throw new Error('fichier local plus court que prévu');
-      output.writeBytes(bytes);
+      output.writeBytesSync(bytes);
       remaining -= bytes.length;
     }
   } catch (e) {

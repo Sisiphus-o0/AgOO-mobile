@@ -28,7 +28,7 @@ export default function FileList({ folder, view, bottomSpace, renderItem }: Prop
         <EmptyState icon="search-outline" title="Aucun résultat" text={describeNoMatch(view)} />
       );
     }
-    if (error) return null;
+    if (error) return undefined;
     if (loading) return <ActivityIndicator style={styles.loader} color={colors.petrol} />;
     return (
       <EmptyState

@@ -1,6 +1,6 @@
 # Phase 3 — Socle : SDK 58, navigation, et ce qui manquait encore
 
-> **Statut** : pas commencée
+> **Statut** : en cours (goal lancé le 08/12/2026 à 15:11)
 > **Lancer** : `/clear`, puis `/goal lis et applique docs/phases/phase-3-socle.md ; le goal est fini quand chaque lot est « fait », « bloqué » ou « pas commencé » et que le bilan est poussé (un lot bloqué compte comme fini, rien n'attend de réponse de ma part)`
 >
 > **Chaque lot se termine par** : tests → factoriser → sous-agent `/simplify` → la barrière verte (plus bas) → relecture de
@@ -135,7 +135,7 @@ Prises par Sisiphus-o0 avant le lancement. Elles ne sont donc plus « réservée
 
 ## Lots
 
-- [ ] **Lot 1 — Passer au SDK 58**
+- [x] **Lot 1 — Passer au SDK 58**
   - Lire le [guide de montée de version](https://docs.expo.dev/workflow/upgrading-expo-sdk-walkthrough.md) et les sections
     « Deprecations » et « Notable breaking changes » du changelog. Puis `timeout 300 npx expo install expo@^58.0.0 --fix` et
     `npx expo-doctor`. `jest-expo` et `eslint-config-expo` suivent. `@testing-library/react-native` reste en 14.
@@ -326,7 +326,26 @@ Quand tu pourras, avec l'APK de la CI (onglet **Actions › APK Android**) et Ex
 
 ## Journal du goal
 
-(vide)
+**Début : 08/12/2026, 15:11.** Aucun nouveau lot après 19:11, sauf le lot 7. Au départ : 407 tests Node, 258 tests d'écran, tout vert.
+
+**Lot 1** (15:13 – 15:22) ✅
+- `expo` 58.1.1, React Native 0.88.1, React 19.3.0, Jest 30. `npx expo install expo@^58.0.0 --fix` échouait : `jest-expo` 58 demande
+  `@react-native/jest-preset` 0.88, que `expo install` ne connaît pas. Il passe à `^0.88.1` dans `package.json` (la version de React Native),
+  puis `npm install`. `expo-doctor` : 20 vérifications sur 20.
+- Le fichier de verrouillage gardé rangeait `expo-modules-core` sous `node_modules/expo/`, où `jest-expo` ne le trouve pas : aucun test
+  d'écran ne démarrait, et `npm dedupe` n'y changeait rien. Il est régénéré. Les versions des dépendances directes ne bougent pas, sauf
+  `eslint-config-prettier` (10.1.9 → 10.2.0, dans sa fourchette).
+- **API TypeScript stricte** : migrée, sans la sortie de secours. Seuls changements : `StyleSheet.NamedStyles` n'existe plus (`makeStyles`,
+  `src/theme.ts`, a son propre type), et `ListEmptyComponent` refuse `null` (deux listes rendent `undefined`). Ni import profond, ni API
+  retirée (`InteractionManager`, props de `StatusBar`...) dans le code.
+- expo-file-system 58 : en plus de `File.write`, `FileHandle.readBytes` et `writeBytes` deviennent asynchrones. Les trois `write` passent à
+  `writeSync`, la copie d'un morceau d'envoi (`src/files.ts`) à `readBytesSync` et `writeBytesSync`. Le faux disque des tests d'écran
+  n'a plus que `writeSync` : un `write` oublié y échouerait.
+- Modules Kotlin : OkHttp reste en 4.9.2 dans React Native 0.88 ; `Package`, `ApplicationLifecycleListener`, `OkHttpClientProvider`, le DSL
+  de module et `appContext.reactContext` existent toujours, inchangés. JDK 17 toujours visé.
+- R8 laissé désactivé : `expo-build-properties`, `android.enableMinifyInReleaseBuilds: false`. Vérifié dans un `expo prebuild` fait dans le
+  dossier temporaire : `gradle.properties` le reprend. `expo install` a aussi ajouté le plugin `expo-status-bar` à `app.json`.
+- Bundles iOS et Android construits (`expo export`). 665 tests verts, aucun touché.
 
 ## Bilan
 

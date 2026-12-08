@@ -14,7 +14,14 @@ import { IBMPlexSans_400Regular } from '@expo-google-fonts/ibm-plex-sans/400Regu
 import { IBMPlexSans_500Medium } from '@expo-google-fonts/ibm-plex-sans/500Medium';
 import { IBMPlexSans_600SemiBold } from '@expo-google-fonts/ibm-plex-sans/600SemiBold';
 import { useSyncExternalStore } from 'react';
-import { Appearance, StyleSheet, useColorScheme, type TextStyle } from 'react-native';
+import {
+  Appearance,
+  StyleSheet,
+  useColorScheme,
+  type ImageStyle,
+  type TextStyle,
+  type ViewStyle,
+} from 'react-native';
 import { loadPreferences, savePreferences, type ThemePreference } from './preferences';
 
 export type { ThemePreference } from './preferences';
@@ -203,12 +210,15 @@ export function useTheme(): Theme {
   return scheme === 'dark' ? darkTheme : lightTheme;
 }
 
+// NamedStyles n'est plus exporté par l'API TypeScript stricte de React
+// Native : ce type le remplace, pour que « row » reste « row » et non une
+// chaîne quelconque.
+type NamedStyles<T> = { [P in keyof T]: ViewStyle | TextStyle | ImageStyle };
+
 // Feuille de styles qui dépend du thème, créée une seule fois par thème :
 //   const useStyles = makeStyles((t) => ({ box: { backgroundColor: t.colors.paper } }));
 //   const styles = useStyles(); // dans le composant
-export function makeStyles<T extends StyleSheet.NamedStyles<T>>(
-  factory: (theme: Theme) => T
-): () => T {
+export function makeStyles<T extends NamedStyles<T>>(factory: (theme: Theme) => T): () => T {
   const cache = new Map<Theme, T>();
   return function useStyles() {
     const theme = useTheme();

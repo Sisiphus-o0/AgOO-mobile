@@ -143,7 +143,7 @@ export class File extends Entry {
     putFile(this.uri);
   }
 
-  write(content: string): void {
+  writeSync(content: string): void {
     this.checkPath();
     putFile(this.uri, content);
   }

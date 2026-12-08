@@ -47,7 +47,7 @@ export function savePreferences(changes: Partial<Preferences>): void {
     const file = preferencesFile();
     const prefs = { ...loadPreferences(), ...changes };
     if (!file.exists) file.create({ intermediates: true });
-    file.write(JSON.stringify(prefs));
+    file.writeSync(JSON.stringify(prefs));
   } catch {
     // Préférence non enregistrée : elle s'applique quand même jusqu'à la
     // fermeture de l'app.

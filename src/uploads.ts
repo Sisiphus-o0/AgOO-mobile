@@ -46,7 +46,7 @@ const store = createQueueStore({
   writeCopy(content) {
     const file = queueFile('copy');
     if (!file.exists) file.create({ intermediates: true });
-    file.write(content);
+    file.writeSync(content);
   },
   replaceWithCopy() {
     queueFile('copy').moveSync(queueFile('main'), { overwrite: true });
