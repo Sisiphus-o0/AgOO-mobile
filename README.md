@@ -15,7 +15,7 @@ Parcourir ses fichiers, envoyer, télécharger, rappeler depuis l'archive — de
 
 > [!WARNING]
 > **Projet en cours de développement — pas encore prêt pour le public.**
-> L'application fonctionne, mais elle demande encore du travail pour être réellement utilisable au quotidien et publiable sur les stores, son code doit être optimisé, et surtout elle doit être **sécurisée**. Voir [État du projet](#état-du-projet).
+> L'application fonctionne, mais elle demande encore du travail pour être réellement utilisable au quotidien et publiable sur les stores, son code doit être optimisé, et surtout elle doit être **sécurisée**. Voir [État du projet](#état-du-projet) et [Avant de publier sur les stores](docs/publication.md).
 
 ---
 
@@ -388,8 +388,7 @@ L'app est un **prototype fonctionnel**. Avant une diffusion publique, il reste n
 - [x] Icônes de l'app : piste B « Le casier » ; les pistes A et C restent disponibles (voir [docs/logo](docs/logo/README.md)).
 - [x] Écran de démarrage, clair et sombre, avec le logo.
 - [x] APK Android de test construit par GitHub Actions (signé avec la clé de debug).
-- [ ] Identifiants d'application définitifs (Android : `io.github.sisiphus_o0.agoo`, à confirmer avant le Play Store ; iOS : aucun).
-- [ ] Builds de production via EAS, politique de confidentialité, fiches App Store / Play Store.
+- [ ] Tout ce que liste [Avant de publier sur les stores](docs/publication.md) : essais sur téléphone, choix de l'éditeur et comptes développeur, identifiants définitifs (Android : `io.github.sisiphus_o0.agoo`, à confirmer ; iOS : aucun), builds de production signés, politique de confidentialité, fiches et déclarations des stores.
 
 ## Limites connues
 
