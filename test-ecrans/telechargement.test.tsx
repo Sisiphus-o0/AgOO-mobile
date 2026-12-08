@@ -4,7 +4,7 @@ import { screen } from '@testing-library/react-native';
 import * as Sharing from 'expo-sharing';
 import { LOCK_AFTER_BACKGROUND_MS, LOCK_AFTER_IDLE_MS } from '../src/lockPolicy';
 import * as notification from '../src/transferNotification';
-import { diskFiles, inCache } from './faux-fichiers';
+import { diskFiles, fileContent, inCache } from './faux-fichiers';
 import { loginCount, server } from './faux-serveur';
 import {
   advance,
@@ -196,6 +196,53 @@ describe('app verrouillée pendant le téléchargement', () => {
     await setAppState('background');
     await transfers[0].finish();
     expect(shared()).toHaveLength(1);
+  });
+});
+
+describe('coupure (phase 3)', () => {
+  const CUT = 'The network connection was lost.';
+  const WAITING = 'Connexion perdue. Reprise dans un instant.';
+
+  it('le bandeau et la notification le disent, puis le téléchargement reprend où il en était', async () => {
+    const notify = jest.spyOn(notification, 'setTransferNotification');
+    const transfers = holdDownload();
+    await startConnected();
+    await download('notes.txt');
+    await transfers[0].progress(1_024, 2_048);
+    await transfers[0].fail(CUT);
+    expect(screen.getByText(WAITING)).toBeOnTheScreen();
+    expect(notify).toHaveBeenLastCalledWith('download', {
+      title: 'Téléchargement de notes.txt',
+      text: WAITING,
+      progress: null,
+      kind: 'download',
+    });
+    expect(question()).toBeNull();
+    expect(inCache()).toHaveLength(1); // le fichier partiel, gardé
+
+    await advance(2_000);
+    expect(transfers).toHaveLength(2);
+    expect(transfers[1].from).toBe('partiel'.length);
+    expect(server.calls.at(-1)).toBe('GET api/resources/notes.txt');
+    expect(screen.queryByText(WAITING)).toBeNull();
+    await transfers[1].finish();
+    expect(shared()).toHaveLength(1);
+    expect(fileContent(shared()[0])).toBe('complet');
+    expect(question()).toBeNull();
+  });
+
+  it('annulé pendant l’attente : rien ne reste, plus rien ne part', async () => {
+    const transfers = holdDownload();
+    await startConnected();
+    await download('notes.txt');
+    await transfers[0].fail(CUT);
+    const calls = server.calls.length;
+    await press(CANCEL);
+    await advance(60_000);
+    expect(transfers).toHaveLength(1);
+    expect(server.calls).toHaveLength(calls);
+    expect(inCache()).toEqual([]);
+    expect(question()).toBeNull();
   });
 });
 

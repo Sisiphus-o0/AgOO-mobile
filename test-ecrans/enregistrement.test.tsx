@@ -142,6 +142,24 @@ describe('enregistrer', () => {
     expect(Object.keys(phoneFiles())).toEqual(['a_b_c.pdf']);
   });
 
+  it('coupure : le bandeau le dit, le fichier reprend, et tous arrivent complets', async () => {
+    const transfers = holdDownload();
+    await startConnected();
+    await save('a.pdf', 'b.pdf');
+    await transfers[0].progress(1_024, 2_048);
+    await transfers[0].fail('The network connection was lost.');
+    expect(
+      screen.getByText('1 sur 2 · Connexion perdue. Reprise dans un instant.')
+    ).toBeOnTheScreen();
+    await advance(2_000);
+    expect(transfers[1].from).toBe('partiel'.length);
+    await transfers[1].finish();
+    await transfers[2].finish();
+    expect(phoneFiles()).toEqual({ 'a.pdf': 'complet', 'b.pdf': 'complet' });
+    expect(question()?.message).toBeUndefined();
+    expect(inCache()).toEqual([]);
+  });
+
   it('notification : elle suit, sans disparaître entre deux fichiers', async () => {
     const notify = jest.spyOn(notification, 'setTransferNotification');
     const transfers = holdDownload();
@@ -272,8 +290,15 @@ describe('quand cela se passe mal', () => {
     await startConnected();
     await save('a.pdf', 'b.pdf', 'c.pdf');
     await transfers[0].finish();
+    // Coupé pour de bon : la coupure, puis chacune des 5 reprises (phase 3).
     await transfers[1].fail('The network connection was lost.');
-    expect(transfers).toHaveLength(2);
+    for (let i = 0; i < 5; i++) {
+      expect(question()).toBeNull();
+      await advance(30_000);
+      await transfers.at(-1)!.fail('The network connection was lost.');
+    }
+    expect(transfers).toHaveLength(7);
+    expect(transfers.slice(1).every(({ url }) => url.endsWith('/b.pdf'))).toBe(true);
     expect(question()?.message).toContain('1 fichier enregistré sur 3.');
     expect(phoneFiles()).toEqual({ 'a.pdf': 'complet' });
     expect(inCache()).toEqual([]);

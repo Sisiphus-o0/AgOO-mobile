@@ -196,7 +196,7 @@ Prises par Sisiphus-o0 avant le lancement. Elles ne sont donc plus « réservée
     - « Renommer » absent pour un fichier archivé, un dossier, un envoi en cours ;
     - verrouillage pendant la saisie : rien n'est envoyé.
 
-- [ ] **Lot 3 — Reprendre un téléchargement coupé**
+- [x] **Lot 3 — Reprendre un téléchargement coupé**
   - **Relire d'abord le code natif d'expo-file-system installé** (`android/.../FileSystemDownloadTask.kt` et `src/NetworkTasks.ts`) :
     ce qu'est la donnée de reprise, l'en-tête `Range`, ce qui se passe sur 206 et 200, et l'avancement après une reprise. Si l'une
     des conclusions de « Déjà lu le 08/12 » ne tient plus, le noter au journal et adapter.
@@ -363,6 +363,30 @@ Quand tu pourras, avec l'APK de la CI (onglet **Actions › APK Android**) et Ex
 - La feuille d'actions sait maintenant griser une action, et remonte au-dessus du clavier (`KeyboardAvoidingView`). **À vérifier sur un
   téléphone**, surtout sur Android, où les fenêtres de l'app vont d'un bord à l'autre.
 - 49 tests Node et 17 tests d'écran de plus (456 et 275).
+
+**Lot 3** (15:33 – 15:44) ✅
+- Code natif relu dans la version installée (`FileSystemDownloadTask.kt`, `NetworkTasks.ts`) : les conclusions de « Déjà lu le 08/12 »
+  tiennent. La donnée de reprise est la taille écrite ; `resume` envoie `Range: bytes=<taille>-` avec les en-têtes ; sur 206 le fichier
+  est tronqué à cette taille puis complété, sur 200 il est réécrit ; l'avancement repart de la taille reprise. `fromSavable` fusionne
+  les en-têtes de l'état et des options : ils ne sont passés qu'une fois, dans les options.
+- La logique est dans `src/api/download.ts`, sur le modèle des envois ; `AgooClient.downloadFile` l'appelle (`rawUrl`, qui ne servait
+  plus, est retiré). `FileTransfer` gagne `canResume` et `discardDownload`, et `download` les options `resume` et `onPartial`.
+- Choix faits seul :
+  - seule une coupure réseau fait attendre et reprendre ; toute autre erreur arrête tout et efface le fichier partiel ;
+  - un fichier disparu au moment du `stat` compte comme un 404 ;
+  - la taille annoncée au premier essai sert de référence : inconnue (serveur muet), on repart de zéro plutôt que de deviner ;
+  - un fichier partiel déjà aussi grand que le fichier repart de zéro : `Range` au-delà de la fin vaudrait un 416 ;
+  - pendant l'attente, la notification n'a plus de barre d'avancement (indéterminée) et dit « Connexion perdue. Reprise dans un
+    instant. ».
+- `delay` (`src/api/delay.ts`) n'attendait pas moins si l'annulation était déjà arrivée : corrigé, il rend la main tout de suite.
+- **Test existant adapté**, sans rien retirer : « réseau coupé : tout s'arrête, le reste est encore choisi » (enregistrement) supposait
+  qu'une coupure arrête l'enregistrement aussitôt. La règle du lot (5 nouveaux essais) en change la prémisse : le réseau y reste coupé
+  pendant les 5 reprises, puis les mêmes vérifications qu'avant (« 1 fichier enregistré sur 3 », le reste encore choisi, cache vide,
+  c.pdf jamais demandé).
+- Sous-agent `/simplify` : 4 petits nettoyages relus (type `DownloadTaskOptions`, en-têtes en double, helper `fraction` retiré,
+  `rawUrl` retiré).
+- **Jamais essayé sur un téléphone** : la reprise native n'est qu'imitée par les tests. 18 tests Node et 3 tests d'écran de plus (474 et
+  278).
 
 ## Bilan
 

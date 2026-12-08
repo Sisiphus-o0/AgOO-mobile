@@ -1,6 +1,6 @@
 // Transferts, en une ligne.
 import { formatBytes } from '../agoo';
-import { downloadFraction, type DownloadSnapshot } from '../download';
+import { downloadFraction, WAITING_TEXT, type DownloadSnapshot } from '../download';
 import type { Question } from '../sheets';
 import type { UploadEntry, UploadProgress } from '../uploads';
 import { folderTitle } from '../ui/FolderHeader';
@@ -48,11 +48,14 @@ export function downloadTitle({ name, step }: DownloadSnapshot): string {
   return `${step ? 'Enregistrement' : 'Téléchargement'} de « ${name} »`;
 }
 
-// Avancement d'un téléchargement : « 2 sur 5 · 50 % · 512 o sur 1,0 Ko ».
+// Avancement d'un téléchargement : « 2 sur 5 · 50 % · 512 o sur 1,0 Ko », ou
+// la coupure qu'il attend de reprendre.
 export function describeDownload(download: DownloadSnapshot): string | undefined {
-  const { received, total, step } = download;
+  const { received, total, step, waiting } = download;
   const parts = step ? [`${step.rank} sur ${step.count}`] : [];
-  if (received > 0) {
+  if (waiting) {
+    parts.push(WAITING_TEXT);
+  } else if (received > 0) {
     const unknown = total === null || downloadFraction(download) === null;
     parts.push(unknown ? formatBytes(received) : describeProgress(received, total));
   }

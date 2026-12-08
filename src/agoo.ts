@@ -18,6 +18,7 @@
 //
 // Ce module est la porte d'entrée : le reste de l'app n'importe rien de src/api.
 import { delay } from './api/delay.ts';
+import { downloadFile, type DownloadDeps } from './api/download.ts';
 import {
   AgooError,
   BAD_LOGIN_RESPONSE_MESSAGE,
@@ -367,29 +368,22 @@ export class AgooClient implements AgooApi {
     return this.readJson<ResourceItem>(res);
   }
 
-  // URL brute d'un fichier (téléchargement, avec le header X-Auth).
-  rawUrl(path: string): string {
-    return `${this.rootUrl()}/api/raw/${encodePath(path)}`;
-  }
-
-  // Téléchargement natif, traité comme les autres requêtes : réveil du
-  // serveur sur 502, reconnexion sur 401, puis nouvelle tentative.
+  // Téléchargement natif, avec reprise après une coupure : voir
+  // src/api/download.ts.
   async downloadFile(
     path: string,
     fileName: string,
     opts: DownloadOptions = {}
   ): Promise<LocalFile> {
     this.ensureAuth();
-    const url = this.rawUrl(path);
-    const file = await this.withRetries(
-      async (headers) => {
-        const res = await this.transfer.download(url, fileName, headers, opts);
-        return { status: res.status, value: res.file };
-      },
-      { signal: opts.signal }
-    );
-    if (!file) throw new AgooError('Téléchargement interrompu');
-    return file;
+    const deps: DownloadDeps = {
+      rootUrl: this.rootUrl(),
+      transfer: this.transfer,
+      withRetries: (send, options) => this.withRetries(send, options),
+      stat: (p) => this.stat(p),
+      retryDelaysMs: this.uploadRetryDelaysMs,
+    };
+    return downloadFile(deps, path, fileName, opts);
   }
 
   async deleteFile(path: string): Promise<void> {

@@ -84,6 +84,8 @@ function realClient(opts: {
         fileSize: async () => 10,
         upload: opts.upload,
         download: async () => ({ status: 500 }),
+        canResume: false,
+        discardDownload: () => {},
       },
       fetch: async (url, init) => {
         // Une régression qui tournerait sans fin échoue au lieu de bloquer.

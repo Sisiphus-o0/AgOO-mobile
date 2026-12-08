@@ -104,15 +104,19 @@ export async function pickFiles(...files: { name: string; size?: number }[]): Pr
 export function holdDownload() {
   const transfers: {
     url: string;
+    // Reprise : la taille déjà reçue.
+    from?: number;
     progress: (received: number, total: number) => Promise<void>;
     finish: () => Promise<void>;
     fail: (message: string) => Promise<void>;
   }[] = [];
   network.download = (url, destination, options) =>
     new Promise((resolve, reject) => {
-      putFile(destination.uri, 'partiel');
+      // Une reprise complète le fichier partiel déjà là.
+      if (!options.resumeFrom) putFile(destination.uri, 'partiel');
       transfers.push({
         url,
+        from: options.resumeFrom,
         progress: (bytesWritten, totalBytes) =>
           act(async () => options.onProgress?.({ bytesWritten, totalBytes })),
         finish: () =>

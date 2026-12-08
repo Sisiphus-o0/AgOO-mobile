@@ -1,6 +1,15 @@
 // Fichiers locaux : transferts natifs (expo-file-system) pour le client
 // agOO, et nettoyage des fichiers temporaires de l'app.
-import { Directory, File, FileMode, Paths, UploadType } from 'expo-file-system';
+import {
+  Directory,
+  DownloadTask,
+  File,
+  FileMode,
+  Paths,
+  UploadType,
+  type DownloadTaskOptions,
+} from 'expo-file-system';
+import { Platform } from 'react-native';
 import {
   AgooClient,
   AgooError,
@@ -8,6 +17,7 @@ import {
   safeLocalFileName,
   type AgooConfig,
   type FileTransfer,
+  type PartialDownload,
 } from './agoo';
 import { untilAborted } from './download';
 import { SaveFolder } from './saveFolder';
@@ -240,15 +250,31 @@ export const nativeTransfer: FileTransfer = {
     }
   },
 
-  async download(url, fileName, headers, { onProgress, signal } = {}) {
-    const destination = prepareDownload(fileName);
+  // Un nouveau téléchargement a son propre dossier (prepareDownload). Une
+  // reprise complète le fichier partiel dans le sien : seul Android sait le
+  // faire (sa « donnée de reprise » est la taille déjà écrite, envoyée en
+  // Range ; un serveur qui l'ignore renvoie tout, et le fichier est réécrit).
+  canResume: Platform.OS === 'android',
+
+  async download(url, fileName, headers, { onProgress, signal, resume, onPartial } = {}) {
+    const destination = resume ? new File(resume.uri) : prepareDownload(fileName);
     try {
-      const task = File.createDownloadTask(url, destination, {
+      const options: DownloadTaskOptions = {
         headers,
         signal,
         onProgress: onProgress && ((p) => onProgress(p.bytesWritten, p.totalBytes)),
-      });
-      const downloading = task.downloadAsync();
+      };
+      const downloading = resume
+        ? DownloadTask.fromSavable(
+            {
+              url,
+              fileUri: destination.uri,
+              isDirectory: false,
+              resumeData: String(resume.size),
+            },
+            options
+          ).resumeAsync()
+        : File.createDownloadTask(url, destination, options).downloadAsync();
       // Annulé : ce que le transfert écrit encore avant de s'arrêter vraiment
       // est supprimé à son tour.
       const cleanUp = () => {
@@ -258,7 +284,12 @@ export const nativeTransfer: FileTransfer = {
       const file = await untilAborted(downloading, signal);
       return { status: 200, file: file ?? undefined };
     } catch (e: any) {
-      discardDownload(destination.uri); // fichier partiel éventuel
+      if (onPartial && !signal?.aborted) {
+        // Gardé pour une reprise : c'est le client qui le supprimera.
+        onPartial(partialDownload(destination));
+      } else {
+        discardDownload(destination.uri); // fichier partiel éventuel
+      }
       // Une réponse HTTP d'erreur (401, 502...) est rapportée par un
       // statut, comme pour fetch, afin que le client applique le même
       // traitement (session expirée, réveil du serveur).
@@ -267,7 +298,20 @@ export const nativeTransfer: FileTransfer = {
       return { status };
     }
   },
+
+  discardDownload,
 };
+
+// Ce qu'un téléchargement coupé a laissé, ou null s'il n'y a rien à reprendre.
+function partialDownload(file: File): PartialDownload | null {
+  try {
+    if (file.exists && file.size > 0) return { uri: file.uri, size: file.size };
+  } catch {
+    // illisible : rien à reprendre
+  }
+  discardDownload(file.uri);
+  return null;
+}
 
 // onSessionExpired reçoit le client dont la session est perdue : ce n'est
 // peut-être plus celui de l'app.

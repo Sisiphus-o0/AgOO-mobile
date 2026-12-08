@@ -87,14 +87,33 @@ export interface FileTransfer {
     url: string,
     fileName: string,
     headers: Record<string, string>,
-    opts?: DownloadOptions
+    opts?: TransferDownloadOptions
   ): Promise<DownloadResult>;
+  // Un téléchargement coupé peut reprendre là où il en était (Android). Sinon,
+  // chaque nouvel essai repart de zéro.
+  canResume: boolean;
+  // Supprime un fichier téléchargé (ou partiel), avec son dossier.
+  discardDownload(uri: string): void;
 }
+
+// Fichier partiel d'un téléchargement coupé, gardé pour le reprendre.
+export type PartialDownload = { uri: string; size: number };
+
+export type TransferDownloadOptions = DownloadOptions & {
+  // Fichier partiel à compléter, dans son dossier ; absent : nouveau fichier.
+  resume?: PartialDownload;
+  // Donné : un échec qui n'est pas une annulation garde le fichier partiel et
+  // le signale (null s'il n'y a rien à reprendre). C'est alors à l'appelant
+  // de le supprimer (discardDownload).
+  onPartial?: (partial: PartialDownload | null) => void;
+};
 
 // Options d'un téléchargement (downloadFile).
 export type DownloadOptions = {
   // Octets reçus / taille annoncée par le serveur (-1 s'il ne la donne pas).
   onProgress?: (received: number, total: number) => void;
+  // Connexion perdue : vrai pendant l'attente avant la reprise.
+  onWaiting?: (waiting: boolean) => void;
   signal?: AbortSignal;
 };
 

@@ -6,6 +6,8 @@ type TransferOptions = {
   headers?: Record<string, string>;
   onProgress?: (p: { bytesWritten?: number; bytesSent?: number; totalBytes: number }) => void;
   signal?: AbortSignal;
+  // Reprise d'un téléchargement : la taille déjà reçue (Range).
+  resumeFrom?: number;
 };
 
 // Transferts natifs, à définir par le test qui s'en sert.
@@ -184,6 +186,27 @@ export class File extends Entry {
 
   upload(url: string, options: TransferOptions) {
     return network.upload(url, this, options);
+  }
+}
+
+// Reprise d'un téléchargement en pause, comme sur Android : la donnée de reprise
+// est la taille déjà écrite.
+export class DownloadTask {
+  static fromSavable(
+    state: { url: string; fileUri: string; headers?: Record<string, string>; resumeData?: string },
+    options: TransferOptions = {}
+  ) {
+    const destination = new File(state.fileUri);
+    const resumeFrom = Number(state.resumeData);
+    if (!Number.isInteger(resumeFrom) || resumeFrom <= 0) throw new Error('donnée de reprise');
+    return {
+      resumeAsync: () =>
+        network.download(state.url, destination, {
+          ...options,
+          headers: { ...state.headers, ...options.headers },
+          resumeFrom,
+        }),
+    };
   }
 }
 

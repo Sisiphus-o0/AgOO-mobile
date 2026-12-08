@@ -20,7 +20,11 @@ export type DownloadSnapshot = {
   total: number | null;
   // Enregistrement de plusieurs fichiers : celui-ci est le 2e sur 5.
   step?: Step;
+  // Connexion perdue : le téléchargement attend pour reprendre.
+  waiting?: boolean;
 };
+
+export const WAITING_TEXT = 'Connexion perdue. Reprise dans un instant.';
 
 type Step = { rank: number; count: number };
 
@@ -216,6 +220,13 @@ export class DownloadManager {
         this.show(next);
         this.notify(fraction);
       },
+      // Coupure : dit tant que dure l'attente, avec l'avancement déjà atteint.
+      onWaiting: (waiting) => {
+        if (this.job !== job || !this.snapshot) return;
+        const next = { ...this.snapshot, waiting };
+        this.show(next);
+        this.notify(waiting ? null : downloadFraction(next));
+      },
     });
     // Annulé, mais arrivé quand même : le fichier ne sert plus.
     downloading.then(
@@ -254,6 +265,7 @@ export class DownloadManager {
       title: `${step ? 'Enregistrement' : 'Téléchargement'} de ${this.busyWith}`,
       text: [
         ...(step ? [`${step.rank} sur ${step.count}`] : []),
+        ...(this.snapshot?.waiting ? [WAITING_TEXT] : []),
         ...(progress === null ? [] : [`${Math.floor(progress * 100)} %`]),
       ].join(' · '),
       progress,

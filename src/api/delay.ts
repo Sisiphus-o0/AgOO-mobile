@@ -6,7 +6,9 @@ export function delay(ms: number, signal?: AbortSignal): Promise<void> {
       signal?.removeEventListener('abort', done);
       resolve();
     }
-    // Une annulation écourte l'attente (l'appelant vérifie ensuite).
+    // Une annulation écourte l'attente (l'appelant vérifie ensuite), même
+    // arrivée juste avant.
+    if (signal?.aborted) return done();
     signal?.addEventListener('abort', done, { once: true });
   });
 }

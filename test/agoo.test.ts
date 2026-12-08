@@ -76,6 +76,8 @@ function setup(
     headers: Record<string, string>;
     offset?: number;
     length?: number;
+    // Téléchargement repris : la taille déjà reçue.
+    from?: number;
   }[] = [];
   const expired: string[] = [];
 
@@ -107,6 +109,8 @@ function setup(
     fileSize: async () => 0,
     upload: async () => ({ status: 204 }),
     download: async () => ({ status: 200, file: { uri: 'file:///cache/agoo-downloads/x' } }),
+    canResume: false,
+    discardDownload: () => {},
     ...opts.transfer,
   };
   // Enregistre les appels de transfert en plus du comportement fourni.
@@ -123,9 +127,11 @@ function setup(
       return transfer.upload(url, uri, o);
     },
     download: (url, name, headers, o) => {
-      transferCalls.push({ kind: 'download', url, headers: { ...headers } });
+      transferCalls.push({ kind: 'download', url, headers: { ...headers }, from: o?.resume?.size });
       return transfer.download(url, name, headers, o);
     },
+    canResume: transfer.canResume,
+    discardDownload: (uri) => transfer.discardDownload(uri),
   };
 
   const client = new AgooClient(
@@ -1704,6 +1710,281 @@ describe('déplacement (point 11)', () => {
     ]) {
       assert.equal(isInFolder(file, folder), false, `${file} pas dans ${folder}`);
     }
+  });
+});
+
+describe('téléchargement coupé : reprise (phase 3)', () => {
+  const CONTENT = 'abcdefghij'.repeat(10); // 100 octets
+  const STAT_URL = `${ROOT}/api/resources/Docs/a.txt`;
+  type Step =
+    | { cut: number } // coupure après ce nombre d'octets en tout
+    | { status: number } // réponse d'erreur, sans rien écrire
+    | 'ok';
+
+  // Faux transfert : un disque, et un serveur qui répond selon `steps`, un
+  // essai après l'autre. `ignoresRange` : il renvoie tout le fichier même
+  // à une reprise. `content` : le fichier sur le serveur, à cet instant.
+  function resumeSetup(
+    steps: Step[],
+    {
+      canResume = true,
+      ignoresRange = false,
+      content = () => CONTENT,
+      stat = () => json({ name: 'a.txt', isDir: false, size: content().length }),
+      delays = [0, 0, 0, 0, 0],
+    }: {
+      canResume?: boolean;
+      ignoresRange?: boolean;
+      content?: () => string;
+      stat?: () => Reply;
+      delays?: number[];
+    } = {}
+  ) {
+    const disk = new Map<string, string>();
+    const discarded: string[] = [];
+    const ranges: (number | undefined)[] = [];
+    let made = 0;
+    const transfer: Partial<FileTransfer> = {
+      canResume,
+      discardDownload: (uri) => {
+        disk.delete(uri);
+        discarded.push(uri);
+      },
+      download: async (_url, name, _headers, o = {}) => {
+        const step = steps.shift() ?? 'ok';
+        const uri = o.resume?.uri ?? `file:///cache/agoo-downloads/${++made}/${name}`;
+        ranges.push(o.resume?.size);
+        if (typeof step === 'object' && 'status' in step) {
+          o.onPartial?.(disk.has(uri) ? { uri, size: disk.get(uri)!.length } : null);
+          return { status: step.status };
+        }
+        const full = content();
+        const start = o.resume && !ignoresRange ? o.resume.size : 0;
+        const end = step === 'ok' ? full.length : step.cut;
+        const before = start > 0 ? (disk.get(uri) ?? '').slice(0, start) : '';
+        disk.set(uri, before + full.slice(start, end));
+        if (end > start) o.onProgress?.(end, full.length);
+        if (step === 'ok') return { status: 200, file: { uri } };
+        o.onPartial?.({ uri, size: disk.get(uri)!.length });
+        throw new TypeError('Network request failed');
+      },
+    };
+    const handler = withLogin((call) => (call.url === STAT_URL ? stat() : text('', 500)));
+    const made_ = setup(handler, { transfer, uploadRetryDelaysMs: delays });
+    const stats = () => made_.calls.filter((c) => c.url === STAT_URL).length;
+    return { ...made_, disk, discarded, ranges, stats };
+  }
+
+  it('coupure à 40 % : reprise à 40 (Range), fichier final identique', async () => {
+    const { client, disk, ranges, stats, transferCalls } = resumeSetup([{ cut: 40 }, 'ok']);
+    await client.login();
+    const file = await client.downloadFile('Docs/a.txt', 'a.txt');
+    assert.deepEqual(ranges, [undefined, 40]);
+    assert.equal(disk.get(file.uri), CONTENT);
+    assert.equal(stats(), 1); // la taille, vérifiée avant de reprendre
+    assert.deepEqual(
+      transferCalls.map((c) => c.url),
+      [`${ROOT}/api/raw/Docs/a.txt`, `${ROOT}/api/raw/Docs/a.txt`]
+    );
+  });
+
+  it('plusieurs coupures qui avancent : chaque reprise part d’où l’autre s’est arrêtée', async () => {
+    const { client, disk, ranges } = resumeSetup([
+      { cut: 10 },
+      { cut: 30 },
+      { cut: 50 },
+      { cut: 70 },
+      { cut: 80 },
+      { cut: 90 },
+      { cut: 95 },
+      'ok',
+    ]);
+    await client.login();
+    const file = await client.downloadFile('Docs/a.txt', 'a.txt');
+    assert.deepEqual(ranges, [undefined, 10, 30, 50, 70, 80, 90, 95]);
+    assert.equal(disk.get(file.uri), CONTENT);
+  });
+
+  it('5 nouveaux essais ratés de suite, sans un octet : échec, fichier partiel effacé', async () => {
+    const { client, disk, discarded, transferCalls } = resumeSetup([
+      { cut: 40 },
+      ...Array.from({ length: 5 }, () => ({ cut: 40 })),
+    ]);
+    await client.login();
+    await assert.rejects(
+      client.downloadFile('Docs/a.txt', 'a.txt'),
+      (e) => e instanceof AgooError && e.network === true && e.message === NETWORK_MESSAGE
+    );
+    assert.equal(transferCalls.length, 6);
+    assert.equal(disk.size, 0);
+    assert.equal(discarded.length, 1);
+  });
+
+  it('le compte repart de zéro dès que des octets arrivent', async () => {
+    const stuck = (n: number) => Array.from({ length: n }, () => ({ cut: 20 }));
+    const { client, disk } = resumeSetup([
+      { cut: 20 },
+      ...stuck(4),
+      { cut: 60 }, // des octets : le compte repart de zéro
+      ...Array.from({ length: 4 }, () => ({ cut: 60 })),
+      'ok',
+    ]);
+    await client.login();
+    // 10 essais ratés en tout, jamais plus de 5 de suite sans un octet.
+    const file = await client.downloadFile('Docs/a.txt', 'a.txt');
+    assert.equal(disk.get(file.uri), CONTENT);
+  });
+
+  it('taille changée sur le serveur : on repart de zéro, l’ancien partiel effacé', async () => {
+    let content = CONTENT;
+    const { client, disk, discarded, ranges } = resumeSetup([{ cut: 40 }, 'ok'], {
+      content: () => content,
+    });
+    await client.login();
+    const downloading = client.downloadFile('Docs/a.txt', 'a.txt');
+    content = 'nouvelle version, plus courte';
+    const file = await downloading;
+    assert.deepEqual(ranges, [undefined, undefined]);
+    assert.equal(disk.get(file.uri), content);
+    assert.equal(discarded.length, 1);
+    assert.notEqual(discarded[0], file.uri);
+  });
+
+  it('serveur qui ignore Range (200) : le fichier est réécrit, et complet', async () => {
+    const { client, disk, ranges } = resumeSetup([{ cut: 40 }, 'ok'], { ignoresRange: true });
+    await client.login();
+    const file = await client.downloadFile('Docs/a.txt', 'a.txt');
+    assert.deepEqual(ranges, [undefined, 40]);
+    assert.equal(disk.get(file.uri), CONTENT);
+  });
+
+  it('401 pendant une reprise : reconnexion, et la reprise continue d’où elle en était', async () => {
+    const { client, disk, ranges, transferCalls, calls } = resumeSetup([
+      { cut: 40 },
+      { status: 401 },
+      'ok',
+    ]);
+    await client.login();
+    const file = await client.downloadFile('Docs/a.txt', 'a.txt');
+    assert.deepEqual(ranges, [undefined, 40, 40]);
+    assert.deepEqual(
+      transferCalls.map((c) => c.headers['X-Auth']),
+      ['T1', 'T1', 'T2']
+    );
+    assert.equal(calls.filter((c) => c.url.endsWith('/api/login')).length, 2);
+    assert.equal(disk.get(file.uri), CONTENT);
+  });
+
+  it('annulation pendant l’attente : fichier partiel effacé, plus aucune requête', async () => {
+    const controller = new AbortController();
+    const waiting: boolean[] = [];
+    const { client, disk, transferCalls, calls } = resumeSetup([{ cut: 40 }], {
+      delays: [60_000],
+    });
+    await client.login();
+    const started = Date.now();
+    const downloading = client.downloadFile('Docs/a.txt', 'a.txt', {
+      signal: controller.signal,
+      onWaiting: (w) => {
+        waiting.push(w);
+        if (w) controller.abort();
+      },
+    });
+    await assert.rejects(downloading, isCancelledError);
+    // Annulé juste avant l'attente d'une minute : elle n'a pas lieu.
+    assert.ok(Date.now() - started < 10_000);
+    assert.deepEqual(waiting, [true]);
+    assert.equal(disk.size, 0);
+    assert.equal(transferCalls.length, 1);
+    assert.equal(calls.length, 1); // la connexion seule : pas même la taille
+  });
+
+  it('l’attente est signalée, puis sa fin', async () => {
+    const waiting: boolean[] = [];
+    const { client } = resumeSetup([{ cut: 40 }, { cut: 40 }, 'ok']);
+    await client.login();
+    await client.downloadFile('Docs/a.txt', 'a.txt', { onWaiting: (w) => waiting.push(w) });
+    assert.deepEqual(waiting, [true, false, true, false]);
+  });
+
+  it('canResume faux (iOS) : chaque essai repart de zéro, sans demander la taille', async () => {
+    const { client, disk, discarded, ranges, stats } = resumeSetup([{ cut: 40 }, 'ok'], {
+      canResume: false,
+    });
+    await client.login();
+    const file = await client.downloadFile('Docs/a.txt', 'a.txt');
+    assert.deepEqual(ranges, [undefined, undefined]);
+    assert.equal(disk.get(file.uri), CONTENT);
+    assert.equal(discarded.length, 1);
+    assert.equal(stats(), 0);
+  });
+
+  it('coupure pendant la demande de taille : un essai raté, puis la reprise', async () => {
+    let statCalls = 0;
+    const { client, disk, ranges } = resumeSetup([{ cut: 40 }, 'ok'], {
+      stat: () => {
+        statCalls += 1;
+        return statCalls === 1
+          ? networkDown()
+          : json({ name: 'a.txt', isDir: false, size: CONTENT.length });
+      },
+    });
+    await client.login();
+    const file = await client.downloadFile('Docs/a.txt', 'a.txt');
+    assert.equal(statCalls, 2);
+    assert.deepEqual(ranges, [undefined, 40]);
+    assert.equal(disk.get(file.uri), CONTENT);
+  });
+
+  for (const [why, stat, check] of [
+    ['fichier disparu (404)', () => text('', 404), (e: AgooError) => e.status === 404],
+    ['accès refusé (403)', () => text('', 403), (e: AgooError) => e.status === 403],
+  ] as const) {
+    it(`${why} à la reprise : on sort tout de suite, fichier partiel effacé`, async () => {
+      const { client, disk, transferCalls } = resumeSetup([{ cut: 40 }, 'ok'], { stat });
+      await client.login();
+      await assert.rejects(client.downloadFile('Docs/a.txt', 'a.txt'), check);
+      assert.equal(transferCalls.length, 1);
+      assert.equal(disk.size, 0);
+    });
+  }
+
+  for (const status of [403, 404]) {
+    it(`${status} pendant une reprise : on sort tout de suite, fichier partiel effacé`, async () => {
+      const { client, disk, transferCalls } = resumeSetup([{ cut: 40 }, { status }, 'ok']);
+      await client.login();
+      await assert.rejects(
+        client.downloadFile('Docs/a.txt', 'a.txt'),
+        (e) => e instanceof AgooError && e.status === status
+      );
+      assert.equal(transferCalls.length, 2);
+      assert.equal(disk.size, 0);
+    });
+  }
+
+  it('session perdue pendant une reprise : on sort, fichier partiel effacé', async () => {
+    const { client, disk, expired } = resumeSetup([{ cut: 40 }, { status: 401 }, { status: 401 }]);
+    await client.login();
+    await assert.rejects(client.downloadFile('Docs/a.txt', 'a.txt'), isSessionExpiredError);
+    assert.deepEqual(expired, [SESSION_EXPIRED_MESSAGE]);
+    assert.equal(disk.size, 0);
+  });
+
+  it('coupé après le dernier octet : on repart de zéro plutôt que de demander au-delà', async () => {
+    const { client, disk, ranges } = resumeSetup([{ cut: CONTENT.length }, 'ok']);
+    await client.login();
+    const file = await client.downloadFile('Docs/a.txt', 'a.txt');
+    assert.deepEqual(ranges, [undefined, undefined]);
+    assert.equal(disk.get(file.uri), CONTENT);
+  });
+
+  it('taille inconnue au premier essai : on repart de zéro plutôt que de deviner', async () => {
+    // Le serveur n'annonce pas la taille : aucun avancement n'est donné.
+    const { client, disk, ranges } = resumeSetup([{ cut: 0 }, 'ok']);
+    await client.login();
+    const file = await client.downloadFile('Docs/a.txt', 'a.txt');
+    assert.deepEqual(ranges, [undefined, undefined]);
+    assert.equal(disk.get(file.uri), CONTENT);
   });
 });
 
